@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/apxxplug/apxxplug/releases/latest/download/APxxPlug.apk"><img alt="Download APK" src="https://img.shields.io/badge/Download-APK-ec407a?style=for-the-badge&logo=android&logoColor=white"></a>
-  <a href="https://apxxplug.github.io/"><img alt="Web controller" src="https://img.shields.io/badge/Web-controller-2b2630?style=for-the-badge"></a>
+<a href="https://github.com/apxxplug/apxxplug/releases/latest/download/APxxPlug.apk"><b>Download the APK</b></a> ·
+<a href="https://apxxplug.github.io/"><b>Web controller</b></a>
 </p>
 
 <p align="center">
