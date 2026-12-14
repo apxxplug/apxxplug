@@ -145,10 +145,13 @@ The app does not need the page: two phones with APxxPlug can play without it.
 
 ## Supported toys
 
-| Toy | Status |
+APxxPlug drives the XMoment **broadcast** toys: 106 models of plugs, prostate massagers, cock rings, panty vibrators, eggs and more.
+The full catalog with photos, protocol facts and a feature checklist is in **[docs/DEVICES.md](docs/DEVICES.md)**.
+
+| Toys | Status |
 |---|---|
 | XMoment **AP81** | Tested. One motor that vibrates and rotates together. |
-| Other XMoment "broadcast" toys (AP69, AP74, AP89 and others the vendor app drives without a connection) | Should work with the same protocol, not tested. Reports are welcome. |
+| The other 105 broadcast models (AP69, AP74, AP89, AP133, QL, SJH, CD, TD, GM series and more) | Same protocol, should work, not tested yet. Reports are welcome. |
 | XMoment toys that pair over a Bluetooth connection (GATT) | Not supported. |
 
 ## FAQ
