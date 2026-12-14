@@ -24,7 +24,13 @@ class Pad(context: Context, private val mode: Int, private val label: (Float, Fl
     var vx = 0f; private set
     var vy = 0f; private set
     var onChange: ((Float, Float) -> Unit)? = null
+    /** Sink speed of the power axis after release, 0 = the ball stays. Turning it on sinks a resting ball at once. */
     var fallPerSec = 0f
+        set(v) {
+            val turnedOn = v > 0 && field == 0f
+            field = v
+            if (v == 0f) falling = false else if (turnedOn) startFall()
+        }
 
     private var held = false
     private var falling = false
@@ -69,7 +75,7 @@ class Pad(context: Context, private val mode: Int, private val label: (Float, Fl
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 held = false
                 quietUntil = SystemClock.uptimeMillis() + 700 // remote state lags behind the finger
-                if (fallPerSec > 0 && power > 0) { falling = true; lastFrame = SystemClock.uptimeMillis(); postOnAnimation(fall) }
+                if (fallPerSec > 0) startFall()
                 if (e.actionMasked == MotionEvent.ACTION_UP) performClick()
                 invalidate()
                 return true
@@ -91,6 +97,13 @@ class Pad(context: Context, private val mode: Int, private val label: (Float, Fl
         contentDescription = label(vx, vy)
         onChange?.invoke(vx, vy)
         invalidate()
+    }
+
+    private fun startFall() {
+        if (held || falling || power <= 0f || !isShown) return
+        falling = true
+        lastFrame = SystemClock.uptimeMillis()
+        postOnAnimation(fall)
     }
 
     private val fall = object : Runnable {
