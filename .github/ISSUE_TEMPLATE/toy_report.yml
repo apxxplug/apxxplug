@@ -1,0 +1,23 @@
+name: Toy report
+description: Tell us how APxxPlug works with your XMoment toy.
+labels: [toy support]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Toy model
+      placeholder: e.g. XMoment AP69
+    validations:
+      required: true
+  - type: dropdown
+    id: works
+    attributes:
+      label: Does it react to APxxPlug?
+      options: ["Yes, fully", "Partly", "No"]
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Details
+      description: Motors, rotation, anything that behaves differently from the official app.

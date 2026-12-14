@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="need_bt">Bez uprawnień Bluetooth apka nie może sterować zabawką.</string>
+    <string name="not_link">To nie jest link APxxPlug. Skopiuj cały link od właściciela.</string>
+    <string name="need_password">Ta zabawka jest chroniona hasłem: najpierw wpisz hasło.</string>
+    <string name="tab_own">Moja zabawka</string>
+    <string name="tab_share">Udostępnij</string>
+    <string name="tab_peer">Cudza</string>
+    <string name="tab_settings">Ustawienia</string>
+    <string name="radio_on">● Nadaję do zabawki</string>
+    <string name="radio_wait">○ Czekam na Bluetooth…</string>
+    <string name="controlled_by">Steruje: %s</string>
+    <string name="people_n">podłączonych osób: %d</string>
+    <string name="src_local">ty</string>
+    <string name="src_intiface">Intiface</string>
+    <string name="src_remote">ktoś przez internet</string>
+    <string name="share_title">Udostępnij zabawkę</string>
+    <string name="share_help">Wyślij komuś link, a ta osoba będzie mogła sterować twoją zabawką przez internet: w apce APxxPlug (zakładka Cudza) albo w przeglądarce. Połączenie jest szyfrowane end-to-end.</string>
+    <string name="hint_title">Tytuł, np. czyja to zabawka</string>
+    <string name="hint_desc">Opis dla sterujących (opcjonalnie)</string>
+    <string name="hint_password">Hasło (opcjonalnie)</string>
+    <string name="share_start">Zacznij udostępniać</string>
+    <string name="share_stop">Zakończ udostępnianie</string>
+    <string name="link_label">Link do sterowania</string>
+    <string name="copy">Kopiuj</string>
+    <string name="send">Wyślij</string>
+    <string name="new_link">Nowy link</string>
+    <string name="share_text">Steruj moją zabawką (APxxPlug): %s</string>
+    <string name="new_link_done">Nowy link gotowy. Stary przestał działać.</string>
+    <string name="what_others_see">Co zobaczą inni</string>
+    <string name="cap_label">Limit mocy dla innych</string>
+    <string name="access">Dostęp</string>
+    <string name="password_help">Bez hasła wystarczy sam link. Z hasłem link nie zawiera klucza i trzeba podać hasło. Hasło działa od następnego udostępnienia lub nowego linku.</string>
+    <string name="list_public">Pokaż na liście publicznej</string>
+    <string name="list_public_help">Każdy, kto otworzy listę w apce lub na stronie, zobaczy tytuł i opis i będzie mógł sterować w ramach limitu mocy.</string>
+    <string name="not_sharing">Nie udostępniasz.</string>
+    <string name="sharing_n">Udostępniasz · podłączonych osób: %d</string>
+    <string name="peer_title">Steruj cudzą zabawką</string>
+    <string name="peer_help">Wklej link od właściciela albo wybierz zabawkę z listy publicznej.</string>
+    <string name="hint_peer_password">Hasło (jeśli właściciel je ustawił)</string>
+    <string name="connect">Połącz</string>
+    <string name="public_list">Lista publiczna</string>
+    <string name="connecting">Łączenie…</string>
+    <string name="toy">Zabawka</string>
+    <string name="disconnect">Rozłącz</string>
+    <string name="list_empty">Teraz nikt nie jest na liście.</string>
+    <string name="list_n">Dostępne teraz: %d</string>
+    <string name="control">Steruj</string>
+    <string name="control_pw">Steruj (wymaga hasła)</string>
+    <string name="intiface_help">Sterowanie z gier, filmów i innych aplikacji zgodnych z buttplug.io. W Intiface Central włącz Device Websocket Server, potem w Devices dodaj Websocket Device: protokół omobo, nazwa AP81.</string>
+    <string name="intiface_connect">Połącz z Intiface</string>
+    <string name="intiface_disconnect">Rozłącz Intiface</string>
+    <string name="calibration">Kalibracja zabawki</string>
+    <string name="floor">Próg startu</string>
+    <string name="floor_help">Poniżej tej mocy zabawka tylko buczy. Moc 1% w apce zamienia się na tę wartość, 100% zostaje 100%.</string>
+    <string name="frame">Odstęp ramek radia</string>
+    <string name="frame_help">Mniej = płynniej. Jeśli zabawka gubi zmiany, zwiększ.</string>
+    <string name="internet_adv">Połączenie przez internet (zaawansowane)</string>
+    <string name="internet_help">Zostaw puste, żeby użyć domyślnych. Strona to tylko dodatek dla osób bez apki: linki działają w apce także bez niej.</string>
+    <string name="hint_broker">Własny broker wss://…/mqtt</string>
+    <string name="phone">Telefon</string>
+    <string name="battery">Wyłącz oszczędzanie baterii dla APxxPlug</string>
+    <string name="battery_help">Pomaga, gdy sterowanie przez internet lub Intiface trwa długo przy zgaszonym ekranie.</string>
+    <string name="quit">Zatrzymaj zabawkę i zamknij apkę</string>
+    <string name="about">O aplikacji</string>
+    <string name="source_code">Kod źródłowy i aktualizacje</string>
+    <string name="power_label">Moc %s</string>
+    <string name="tempo_label">Tempo %s</string>
+    <string name="power_tempo">Moc %1$s · Tempo %2$s</string>
+    <string name="xy_help">Góra-dół: moc. Lewo-prawo: tempo wzorca.</string>
+    <string name="stop">STOP</string>
+    <string name="ball_stays">Kulka zostaje</string>
+    <string name="ball_falls">Kulka opada</string>
+    <string name="fall_time">Czas opadania z 100%</string>
+    <string name="pattern">Wzorzec</string>
+    <string name="customize">Dostosuj wzorzec</string>
+    <string name="shape">Kształt</string>
+    <string name="period">Okres</string>
+    <string name="low">Dół</string>
+    <string name="high">Góra</string>
+    <string name="duty">Wypełnienie</string>
+    <string name="steps">Schodki</string>
+    <string name="envelope_title">Obwiednia (wolna zmiana całości)</string>
+    <string name="envelope_period">Okres obwiedni</string>
+    <string name="envelope_depth">Głębokość obwiedni</string>
+    <string name="jitter">Drgania losowe</string>
+    <string name="hint_custom_name">Nazwa własnego wzorca</string>
+    <string name="save_custom">Zapisz jako własny</string>
+    <string name="delete_custom">Usuń własny</string>
+    <string name="custom_n">Własny %d</string>
+    <string name="saved">Zapisano: %s</string>
+    <string name="pick_custom_first">Wybierz najpierw własny wzorzec.</string>
+    <string name="copied">Skopiowano</string>
+    <string name="send_link">Wyślij link</string>
+    <string name="channel_control">Sterowanie</string>
+    <string name="notify_level">Wibracja %1$d%% (%2$s)</string>
+    <string name="notify_idle">Gotowe</string>
+    <string name="notify_quit">Zatrzymaj i wyjdź</string>
+    <string name="st_off">wyłączone</string>
+    <string name="st_key">przygotowanie klucza…</string>
+    <string name="st_bad_link">uszkodzony link</string>
+    <string name="st_public_n">publicznie dostępne: %d</string>
+    <string name="st_owner_offline">właściciel jest offline</string>
+    <string name="who_owner">właściciel</string>
+    <string name="who_remote">zdalnie</string>
+    <string name="st_cap">limit %d%%</string>
+    <string name="st_joined">połączono · steruje: %1$s · osób: %2$d</string>
+    <string name="st_connecting">łączenie z %s…</string>
+    <string name="st_bad_broker">zły adres brokera</string>
+    <string name="st_closed">zamknięte (%d)</string>
+    <string name="st_rejected">broker odrzucił (%d)</string>
+    <string name="st_listing">lista publicznych</string>
+    <string name="st_waiting_owner">czekam na właściciela…</string>
+    <string name="st_bad_key">zły klucz lub hasło</string>
+    <string name="st_retry">brak połączenia: %1$s, ponowię za %2$d s</string>
+    <string name="st_in_room">w pokoju na %s</string>
+    <string name="st_disconnected">rozłączony</string>
+    <string name="st_bad_address">zły adres: %s</string>
+    <string name="st_intiface_ok">połączono z Intiface</string>
+    <string name="radio_bt_off">Bluetooth wyłączony</string>
+    <string name="radio_no_adv">Telefon nie obsługuje nadawania BLE</string>
+    <string name="radio_error">Nadawanie: %s</string>
+    <string name="radio_rejected">Nadawanie odrzucone (status %d)</string>
+    <string-array name="modes">
+        <item>Suwaki</item>
+        <item>Pionowe</item>
+        <item>Kulka</item>
+        <item>Pad</item>
+    </string-array>
+    <string-array name="preset_names">
+        <item>Stały</item>
+        <item>Fala</item>
+        <item>Szybka fala</item>
+        <item>Oddech</item>
+        <item>Puls</item>
+        <item>Stukanie</item>
+        <item>Serce</item>
+        <item>Schodki</item>
+        <item>Rampa</item>
+        <item>Zygzak</item>
+        <item>Losowy</item>
+        <item>Dryf</item>
+        <item>Przypływ</item>
+        <item>Narastanie</item>
+        <item>Drażnienie</item>
+        <item>Burza</item>
+        <item>Krawędź</item>
+    </string-array>
+    <string-array name="shapes">
+        <item>Stały</item>
+        <item>Sinus</item>
+        <item>Trójkąt</item>
+        <item>Prostokąt</item>
+        <item>Piła w górę</item>
+        <item>Piła w dół</item>
+        <item>Impulsy</item>
+        <item>Serce</item>
+        <item>Schodki</item>
+        <item>Losowy płynny</item>
+        <item>Losowy skokowy</item>
+    </string-array>
+    <string-array name="envelopes">
+        <item>Brak</item>
+        <item>Fala</item>
+        <item>Narastanie</item>
+        <item>Losowa</item>
+    </string-array>
+</resources>

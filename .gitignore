@@ -1,0 +1,10 @@
+.gradle/
+.idea/
+.kotlin/
+build/
+local.properties
+*.iml
+*.jks
+*.keystore
+# Reverse-engineering workspace (vendor APK and decompiled code): never commit.
+re/

@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">APxxPlug</string>
+    <string name="need_bt">Without Bluetooth permission the app can\'t control the toy.</string>
+    <string name="not_link">This is not an APxxPlug link. Copy the whole link from the owner.</string>
+    <string name="need_password">This toy is password protected: enter the password first.</string>
+    <string name="tab_own">My toy</string>
+    <string name="tab_share">Share</string>
+    <string name="tab_peer">Join</string>
+    <string name="tab_settings">Settings</string>
+    <string name="radio_on">● Sending to the toy</string>
+    <string name="radio_wait">○ Waiting for Bluetooth…</string>
+    <string name="controlled_by">Controlled by: %s</string>
+    <string name="people_n">people connected: %d</string>
+    <string name="src_local">you</string>
+    <string name="src_intiface">Intiface</string>
+    <string name="src_remote">someone online</string>
+    <string name="share_title">Share your toy</string>
+    <string name="share_help">Send someone a link and they can control your toy over the internet: in the APxxPlug app (Join tab) or in a web browser. The connection is end-to-end encrypted.</string>
+    <string name="hint_title">Title, e.g. whose toy it is</string>
+    <string name="hint_desc">Description for controllers (optional)</string>
+    <string name="hint_password">Password (optional)</string>
+    <string name="share_start">Start sharing</string>
+    <string name="share_stop">Stop sharing</string>
+    <string name="link_label">Control link</string>
+    <string name="copy">Copy</string>
+    <string name="send">Send</string>
+    <string name="new_link">New link</string>
+    <string name="share_text">Control my toy (APxxPlug): %s</string>
+    <string name="new_link_done">New link ready. The old one no longer works.</string>
+    <string name="what_others_see">What others see</string>
+    <string name="cap_label">Power limit for others</string>
+    <string name="access">Access</string>
+    <string name="password_help">Without a password the link alone is enough. With a password the link carries no key and the password is needed too. A new password takes effect with the next sharing or a new link.</string>
+    <string name="list_public">Show on the public list</string>
+    <string name="list_public_help">Anyone who opens the list in the app or on the website sees the title and description and can control the toy within the power limit.</string>
+    <string name="not_sharing">You are not sharing.</string>
+    <string name="sharing_n">Sharing · people connected: %d</string>
+    <string name="peer_title">Control someone\'s toy</string>
+    <string name="peer_help">Paste the link from the owner or pick a toy from the public list.</string>
+    <string name="hint_peer_password">Password (if the owner set one)</string>
+    <string name="connect">Connect</string>
+    <string name="public_list">Public list</string>
+    <string name="connecting">Connecting…</string>
+    <string name="toy">Toy</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="list_empty">Nobody is on the list right now.</string>
+    <string name="list_n">Available now: %d</string>
+    <string name="control">Control</string>
+    <string name="control_pw">Control (password needed)</string>
+    <string name="intiface_help">Control from games, videos and other buttplug.io apps. In Intiface Central turn on Device Websocket Server, then in Devices add a Websocket Device: protocol omobo, name AP81.</string>
+    <string name="intiface_connect">Connect to Intiface</string>
+    <string name="intiface_disconnect">Disconnect Intiface</string>
+    <string name="calibration">Toy calibration</string>
+    <string name="floor">Start threshold</string>
+    <string name="floor_help">Below this power the toy only hums. 1% in the app maps to this value, 100% stays 100%.</string>
+    <string name="frame">Radio frame gap</string>
+    <string name="frame_help">Lower is smoother. Raise it if the toy misses changes.</string>
+    <string name="internet_adv">Internet connection (advanced)</string>
+    <string name="internet_help">Leave empty to use the defaults. The website is only an extra for people without the app: links work in the app without it.</string>
+    <string name="hint_broker">Own broker wss://…/mqtt</string>
+    <string name="phone">Phone</string>
+    <string name="battery">Turn off battery optimization for APxxPlug</string>
+    <string name="battery_help">Helps when internet or Intiface control runs long with the screen off.</string>
+    <string name="quit">Stop the toy and close the app</string>
+    <string name="about">About</string>
+    <string name="source_code">Source code and updates</string>
+    <string name="power_label">Power %s</string>
+    <string name="tempo_label">Tempo %s</string>
+    <string name="power_tempo">Power %1$s · Tempo %2$s</string>
+    <string name="xy_help">Up and down: power. Left and right: pattern tempo.</string>
+    <string name="stop">STOP</string>
+    <string name="ball_stays">Ball stays</string>
+    <string name="ball_falls">Ball sinks</string>
+    <string name="fall_time">Sink time from 100%</string>
+    <string name="pattern">Pattern</string>
+    <string name="customize">Customize pattern</string>
+    <string name="shape">Shape</string>
+    <string name="period">Period</string>
+    <string name="low">Low</string>
+    <string name="high">High</string>
+    <string name="duty">Duty</string>
+    <string name="steps">Steps</string>
+    <string name="envelope_title">Envelope (slow change of the whole)</string>
+    <string name="envelope_period">Envelope period</string>
+    <string name="envelope_depth">Envelope depth</string>
+    <string name="jitter">Random wobble</string>
+    <string name="hint_custom_name">Custom pattern name</string>
+    <string name="save_custom">Save as custom</string>
+    <string name="delete_custom">Delete custom</string>
+    <string name="custom_n">Custom %d</string>
+    <string name="saved">Saved: %s</string>
+    <string name="pick_custom_first">Pick a custom pattern first.</string>
+    <string name="copied">Copied</string>
+    <string name="send_link">Send link</string>
+    <string name="channel_control">Control</string>
+    <string name="notify_level">Vibration %1$d%% (%2$s)</string>
+    <string name="notify_idle">Ready</string>
+    <string name="notify_quit">Stop and exit</string>
+    <string name="st_off">off</string>
+    <string name="st_key">preparing key…</string>
+    <string name="st_bad_link">broken link</string>
+    <string name="st_public_n">public toys: %d</string>
+    <string name="st_owner_offline">owner is offline</string>
+    <string name="who_owner">owner</string>
+    <string name="who_remote">remote</string>
+    <string name="st_cap">limit %d%%</string>
+    <string name="st_joined">connected · controlled by: %1$s · people: %2$d</string>
+    <string name="st_connecting">connecting to %s…</string>
+    <string name="st_bad_broker">bad broker address</string>
+    <string name="st_closed">closed (%d)</string>
+    <string name="st_rejected">broker refused (%d)</string>
+    <string name="st_listing">public list</string>
+    <string name="st_waiting_owner">waiting for the owner…</string>
+    <string name="st_bad_key">wrong key or password</string>
+    <string name="st_retry">no connection: %1$s, retrying in %2$d s</string>
+    <string name="st_in_room">in the room on %s</string>
+    <string name="st_disconnected">disconnected</string>
+    <string name="st_bad_address">bad address: %s</string>
+    <string name="st_intiface_ok">connected to Intiface</string>
+    <string name="radio_bt_off">Bluetooth is off</string>
+    <string name="radio_no_adv">This phone can\'t broadcast BLE</string>
+    <string name="radio_error">Broadcast: %s</string>
+    <string name="radio_rejected">Broadcast refused (status %d)</string>
+    <string-array name="modes">
+        <item>Sliders</item>
+        <item>Vertical</item>
+        <item>Ball</item>
+        <item>Pad</item>
+    </string-array>
+    <string-array name="preset_names">
+        <item>Constant</item>
+        <item>Wave</item>
+        <item>Fast wave</item>
+        <item>Breath</item>
+        <item>Pulse</item>
+        <item>Tapping</item>
+        <item>Heartbeat</item>
+        <item>Stairs</item>
+        <item>Ramp</item>
+        <item>Zigzag</item>
+        <item>Random</item>
+        <item>Drift</item>
+        <item>Tide</item>
+        <item>Build-up</item>
+        <item>Tease</item>
+        <item>Storm</item>
+        <item>Edge</item>
+    </string-array>
+    <string-array name="shapes">
+        <item>Constant</item>
+        <item>Sine</item>
+        <item>Triangle</item>
+        <item>Square</item>
+        <item>Saw up</item>
+        <item>Saw down</item>
+        <item>Pulses</item>
+        <item>Heartbeat</item>
+        <item>Stairs</item>
+        <item>Smooth random</item>
+        <item>Step random</item>
+    </string-array>
+    <string-array name="envelopes">
+        <item>None</item>
+        <item>Wave</item>
+        <item>Build-up</item>
+        <item>Random</item>
+    </string-array>
+</resources>

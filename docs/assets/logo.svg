@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+  <defs>
+    <radialGradient id="bg" cx="54" cy="44" r="76" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3A1828"/><stop offset="1" stop-color="#0D0A0F"/>
+    </radialGradient>
+    <linearGradient id="x" x1="34" y1="30" x2="74" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F48FB1"/><stop offset="1" stop-color="#C2185B"/>
+    </linearGradient>
+  </defs>
+  <rect width="108" height="108" rx="24" fill="url(#bg)"/>
+  <path fill="url(#x)" transform="translate(54 54) scale(1.25) translate(-54 -54)" d="M67.42,29.00 L77.53,29.00 L66.87,46.83 L66.13,47.57 L62.09,54.74 L60.80,56.39 L60.80,57.12 L68.15,68.52 L68.71,69.99 L59.88,69.99 L58.41,69.62 L56.76,68.15 L53.63,62.09 L53.26,61.90 L53.08,61.17 L52.71,61.17 L41.68,79.00 L30.47,79.00 L45.91,55.29 L45.18,53.63 L44.44,52.90 L43.71,51.24 L42.97,50.51 L42.79,49.77 L36.90,40.40 L45.36,40.40 L48.12,40.95 L49.77,42.60 L50.32,44.07 L54.37,50.69 Z"/>
+</svg>
