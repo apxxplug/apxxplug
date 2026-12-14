@@ -152,7 +152,7 @@ The full catalog with photos, protocol facts and a feature checklist is in **[do
 |---|---|
 | XMoment **AP81** | Tested. One motor that vibrates and rotates together. |
 | The other 105 broadcast models (AP69, AP74, AP89, AP133, QL, SJH, CD, TD, GM series and more) | Same protocol, should work, not tested yet. Reports are welcome. |
-| XMoment toys that pair over a Bluetooth connection (GATT) | Not supported. |
+| XMoment toys that pair over a Bluetooth connection (GATT) | Not supported. Details in [docs/GATT-DEVICES.md](docs/GATT-DEVICES.md). |
 
 ## FAQ
 
