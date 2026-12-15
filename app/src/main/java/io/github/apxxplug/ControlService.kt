@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.bluetooth.le.AdvertisingSetParameters
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
@@ -63,6 +64,8 @@ class ControlService : Service(), RemoteLink.Host {
     /** Below ~15 % the motor only hums: slider 1 maps here, 100 stays 100. Calibration knob. */
     var floor = 15; private set
     var frameMs = 80; private set
+    /** Index into [TX_POWERS]; higher = more range. Default highest. */
+    var txPower = TX_POWERS.lastIndex; private set
     var remoteCap = 100; private set
     var title = ""; private set
     var description = ""; private set
@@ -93,6 +96,7 @@ class ControlService : Service(), RemoteLink.Host {
             .apply { setReferenceCounted(false) }
         radio = ToyRadio(this, main, ::currentOutput) { changed() }
         radio.frameMs = frameMs.toLong()
+        radio.txPower = TX_POWERS[txPower]
         intiface = IntifaceLink(this, main, ::onIntifaceLevel) { changed() }
         remote = RemoteLink(this, main, this) { changed() }
         peer = RemoteClient(this, main) { changed() }
@@ -187,6 +191,7 @@ class ControlService : Service(), RemoteLink.Host {
     }
 
     fun updateSettings(floor: Int = this.floor, frameMs: Int = this.frameMs, remoteCap: Int = this.remoteCap,
+                       txPower: Int = this.txPower,
                        title: String = this.title, description: String = this.description,
                        pageUrl: String = this.pageUrl, customBroker: String = this.customBroker,
                        listedPublic: Boolean = this.listedPublic) {
@@ -195,13 +200,15 @@ class ControlService : Service(), RemoteLink.Host {
         this.listedPublic = listedPublic
         this.floor = floor.coerceIn(0, 50)
         this.frameMs = frameMs.coerceIn(30, 300)
+        this.txPower = txPower.coerceIn(0, TX_POWERS.lastIndex)
         this.remoteCap = remoteCap.coerceIn(0, 100)
         this.title = title.take(80)
         this.description = description.take(2000)
         this.pageUrl = pageUrl.trim()
         this.customBroker = customBroker.trim()
         radio.frameMs = this.frameMs.toLong()
-        prefs.edit().putInt("floor", this.floor).putInt("frameMs", this.frameMs).putInt("remoteCap", this.remoteCap)
+        radio.txPower = TX_POWERS[this.txPower]
+        prefs.edit().putInt("floor", this.floor).putInt("frameMs", this.frameMs).putInt("txPower", this.txPower).putInt("remoteCap", this.remoteCap)
             .putString("title", this.title).putString("description", this.description)
             .putString("pageUrl", this.pageUrl).putString("broker", this.customBroker)
             .putBoolean("public", this.listedPublic).apply()
@@ -300,6 +307,7 @@ class ControlService : Service(), RemoteLink.Host {
     private fun loadSettings() {
         floor = prefs.getInt("floor", 15)
         frameMs = prefs.getInt("frameMs", 80)
+        txPower = prefs.getInt("txPower", TX_POWERS.lastIndex).coerceIn(0, TX_POWERS.lastIndex)
         remoteCap = prefs.getInt("remoteCap", 100)
         title = prefs.getString("title", "") ?: ""
         description = prefs.getString("description", "") ?: ""
@@ -347,6 +355,14 @@ class ControlService : Service(), RemoteLink.Host {
         const val PREFS = "apxxplug"
         /** Optional controller page for people without the app; the app itself reads the same links. */
         const val DEFAULT_PAGE = "https://apxxplug.github.io/"
+
+        /** TX power per setting index, lowest to highest range. UI labels match this order. */
+        val TX_POWERS = intArrayOf(
+            AdvertisingSetParameters.TX_POWER_ULTRA_LOW,
+            AdvertisingSetParameters.TX_POWER_LOW,
+            AdvertisingSetParameters.TX_POWER_MEDIUM,
+            AdvertisingSetParameters.TX_POWER_HIGH,
+        )
 
         /** 0 stays off; 1..100 spread over floor..100 so the whole slider is usable. */
         fun scale(level: Int, floor: Int): Int =

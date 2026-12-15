@@ -55,6 +55,8 @@
     <string name="floor_help">Poniżej tej mocy zabawka tylko buczy. Moc 1% w apce zamienia się na tę wartość, 100% zostaje 100%.</string>
     <string name="frame">Odstęp ramek radia</string>
     <string name="frame_help">Mniej = płynniej. Jeśli zabawka gubi zmiany, zwiększ.</string>
+    <string name="range_title">Zasięg nadawania</string>
+    <string name="range_help">Domyślnie pełny, dla najlepszego zasięgu do zabawki w ciele. Zmniejsz przed wyjściem z domu, żeby reagowała tylko zabawka przy telefonie, a nie czyjaś obok. Zabawki broadcast nie mają parowania, więc zasięg to jedyna ochrona.</string>
     <string name="internet_adv">Połączenie przez internet (zaawansowane)</string>
     <string name="internet_help">Zostaw puste, żeby użyć domyślnych. Strona to tylko dodatek dla osób bez apki: linki działają w apce także bez niej.</string>
     <string name="hint_broker">Własny broker wss://…/mqtt</string>
@@ -164,5 +166,11 @@
         <item>Fala</item>
         <item>Narastanie</item>
         <item>Losowa</item>
+    </string-array>
+    <string-array name="tx_power">
+        <item>Minimalny</item>
+        <item>Niski</item>
+        <item>Średni</item>
+        <item>Pełny</item>
     </string-array>
 </resources>

@@ -41,6 +41,13 @@ class ToyRadio(
     var lastGapMs = 0L; private set
     /** Gap between frames. Vendor app uses ~100 ms. Calibration knob. */
     var frameMs = 80L
+    /** One of AdvertisingSetParameters.TX_POWER_*. Lower it to shrink range. Restarts the sets. */
+    var txPower = AdvertisingSetParameters.TX_POWER_HIGH
+        set(v) {
+            if (v == field) return
+            field = v
+            if (running) { stopSets(); poke() } // sets pick up the new power when they restart
+        }
 
     private val sets = arrayOfNulls<AdvertisingSet>(SETS)
     private val callbacks = Array(SETS) { SetCallback(it) }
@@ -120,12 +127,12 @@ class ToyRadio(
         }
     }
 
-    private val params = AdvertisingSetParameters.Builder()
+    private val params get() = AdvertisingSetParameters.Builder()
         .setLegacyMode(true)
         .setConnectable(true) // same PDU type as vendor app (ADV_IND)
         .setScannable(true)
         .setInterval(AdvertisingSetParameters.INTERVAL_MIN) // 100 ms, lowest Android allows
-        .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_HIGH) // toy sits inside a body
+        .setTxPowerLevel(txPower) // default HIGH: toy sits inside a body
         .build()
 
     private inner class SetCallback(val index: Int) : AdvertisingSetCallback() {

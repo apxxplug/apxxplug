@@ -56,6 +56,8 @@
     <string name="floor_help">Below this power the toy only hums. 1% in the app maps to this value, 100% stays 100%.</string>
     <string name="frame">Radio frame gap</string>
     <string name="frame_help">Lower is smoother. Raise it if the toy misses changes.</string>
+    <string name="range_title">Broadcast range</string>
+    <string name="range_help">Full by default for the best reach to a toy inside the body. Lower it before leaving home so only a toy next to the phone reacts, not a stranger\'s toy nearby. Broadcast toys have no pairing, so range is the only guard.</string>
     <string name="internet_adv">Internet connection (advanced)</string>
     <string name="internet_help">Leave empty to use the defaults. The website is only an extra for people without the app: links work in the app without it.</string>
     <string name="hint_broker">Own broker wss://…/mqtt</string>
@@ -165,5 +167,11 @@
         <item>Wave</item>
         <item>Build-up</item>
         <item>Random</item>
+    </string-array>
+    <string-array name="tx_power">
+        <item>Minimal</item>
+        <item>Low</item>
+        <item>Medium</item>
+        <item>Full</item>
     </string-array>
 </resources>

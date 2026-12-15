@@ -410,6 +410,12 @@ class MainActivity : Activity() {
             set = { s, v -> s.updateSettings(frameMs = v.roundToInt()) })
         body.put(help(getString(R.string.frame_help)))
 
+        body.put(header(getString(R.string.range_title)))
+        chips(body, 4, { resources.getStringArray(R.array.tx_power).toList() }, { it.txPower }) { i ->
+            service?.updateSettings(txPower = i)
+        }
+        body.put(help(getString(R.string.range_help)))
+
         body.put(header(getString(R.string.internet_adv)))
         body.put(help(getString(R.string.internet_help)))
         val page = field(ControlService.DEFAULT_PAGE).apply { setText(prefs.getString("pageUrl", "")) }
