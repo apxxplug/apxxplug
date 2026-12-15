@@ -9,12 +9,14 @@ import android.bluetooth.le.AdvertisingSetParameters
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
+import android.net.NetworkCapabilities
 import android.os.Binder
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import io.github.apxxplug.intiface.IntifaceLink
+import io.github.apxxplug.remote.Envelope
 import io.github.apxxplug.remote.RemoteClient
 import io.github.apxxplug.remote.RemoteLink
 import io.github.apxxplug.toy.PatternSpec
@@ -47,6 +49,8 @@ class ControlService : Service(), RemoteLink.Host {
     private lateinit var wakeLock: PowerManager.WakeLock
 
     var listener: (() -> Unit)? = null
+    /** Open screen closes itself here: a bound service does not stop while the screen holds it. */
+    var onQuit: (() -> Unit)? = null
 
     /** Main slider 0..100: plain level for a constant pattern, peak for others. */
     var level = 0; private set
@@ -63,7 +67,6 @@ class ControlService : Service(), RemoteLink.Host {
     // Settings, persisted.
     /** Below ~15 % the motor only hums: slider 1 maps here, 100 stays 100. Calibration knob. */
     var floor = 15; private set
-    var frameMs = 80; private set
     /** Index into [TX_POWERS]; higher = more range. Default highest. */
     var txPower = TX_POWERS.lastIndex; private set
     var remoteCap = 100; private set
@@ -73,6 +76,19 @@ class ControlService : Service(), RemoteLink.Host {
     var customBroker = ""; private set
     /** Room shown on the public list: anyone can join it. */
     var listedPublic = false; private set
+    /** With a custom broker: be on the default brokers too. */
+    var alsoDefaults = false; private set
+    /** 0 = any number of controllers. */
+    var maxControllers = 0; private set
+    /** Owner hands over: app controls lock while someone remote or Intiface is in control. STOP stays. */
+    var lockWhenControlled = false; private set
+
+    /** Owner's STOP: everything is ignored until the owner resumes. A safeword, not a level. */
+    var paused = false; private set
+    /** Own controls are locked (handed over); STOP and resume always work. */
+    val locked get() = lockWhenControlled && (remote.controllers > 0 || (source == Source.INTIFACE && intiface.connected))
+    /** Phone has a network with internet; remote control needs it. */
+    var online = true; private set
 
     private var patternClock = 0.0
     private var lastClockAt = 0L
@@ -80,10 +96,11 @@ class ControlService : Service(), RemoteLink.Host {
     private var notifiedOutput = -1
     private var lastNotify = 0L
     private var stopping = false
+    private var quitAt = 0L
+    private var wakeAt = 0L
 
     val radioError get() = radio.error
     val advertising get() = radio.advertising
-    val lastGapMs get() = radio.lastGapMs
 
     override fun onCreate() {
         super.onCreate()
@@ -94,9 +111,22 @@ class ControlService : Service(), RemoteLink.Host {
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "apxxplug:control")
             .apply { setReferenceCounted(false) }
-        radio = ToyRadio(this, main, ::currentOutput) { changed() }
-        radio.frameMs = frameMs.toLong()
+        radio = ToyRadio(this, main, ::currentOutput, { changed() }, ::onBluetoothOff)
         radio.txPower = TX_POWERS[txPower]
+        crashRadio = radio
+        // A crash must not leave the toy running: put "0" on air, give the stack a moment, then crash as usual.
+        // Once per process: a new service instance only swaps the radio.
+        if (!crashHandlerSet) {
+            crashHandlerSet = true
+            val crash = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { t, e ->
+                try { crashRadio?.sendZeroNow(); Thread.sleep(300) } catch (_: Throwable) {}
+                crash?.uncaughtException(t, e)
+            }
+        }
+        val net = getSystemService(android.net.ConnectivityManager::class.java)
+        online = net.getNetworkCapabilities(net.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        net.registerDefaultNetworkCallback(netCallback, main)
         intiface = IntifaceLink(this, main, ::onIntifaceLevel) { changed() }
         remote = RemoteLink(this, main, this) { changed() }
         peer = RemoteClient(this, main) { changed() }
@@ -106,11 +136,15 @@ class ControlService : Service(), RemoteLink.Host {
         startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         lastClockAt = SystemClock.elapsedRealtime()
         radio.start()
+        if (!radio.bluetoothOn) onBluetoothOff()
         main.post(tick)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_QUIT) quit()
+        else if (intent?.action == ACTION_STOP) ownerStop()
+        else if (intent?.action == ACTION_RESUME) resume()
+        else if (stopping) { main.removeCallbacks(finishQuit); stopping = false } // app reopened during quit: stay
         return START_NOT_STICKY // after a crash do not come back on our own and drive the toy
     }
 
@@ -120,13 +154,15 @@ class ControlService : Service(), RemoteLink.Host {
     private fun currentOutput(): Int {
         val now = SystemClock.elapsedRealtime()
         patternClock += (now - lastClockAt) / 1000.0 * speed
+        if (!patternClock.isFinite()) patternClock = 0.0
         lastClockAt = now
-        val raw = when (source) {
-            Source.INTIFACE -> intifaceLevel
-            Source.REMOTE -> (minOf(level, remoteCap) * pattern.at(patternClock)).roundToInt()
-            Source.LOCAL -> (level * pattern.at(patternClock)).roundToInt()
+        if (paused) return 0
+        return when (source) {
+            Source.INTIFACE -> scale(intifaceLevel, floor)
+            // Cap on the output, so "limit 50%" means the toy never goes past 50%.
+            Source.REMOTE -> scale((level * pattern.at(patternClock)).roundToInt(), floor).coerceAtMost(remoteCap)
+            Source.LOCAL -> scale((level * pattern.at(patternClock)).roundToInt(), floor)
         }
-        return scale(raw, floor)
     }
 
     /** UI and remote state refresh; radio paces itself. */
@@ -135,23 +171,26 @@ class ControlService : Service(), RemoteLink.Host {
             val now = SystemClock.elapsedRealtime()
             val out = currentOutput()
             if (out != output) {
+                val crossed = (out == 0) != (output == 0) // wake lock and published state must see 0 <-> on
                 output = out
                 radio.poke()
-                if (now - lastUiAt > 50) { lastUiAt = now; changed() }
+                if (crossed || now - lastUiAt > 50) { lastUiAt = now; changed() }
             } else if (now - lastUiAt > 500) {
                 lastUiAt = now; listener?.invoke() // radio stats on screen
             }
-            if (output != notifiedOutput && now - lastNotify > 1000) {
-                notifiedOutput = output; lastNotify = now
-                getSystemService(NotificationManager::class.java).notify(1, notification())
-            }
-            main.postDelayed(this, 20)
+            if (output != notifiedOutput && now - lastNotify > 1000) notifyNow()
+            main.postDelayed(this, if (out == 0) 100 else 20) // idle: fewer wakeups, radio is poked directly anyway
         }
     }
 
     // ---- control, local UI ----
 
+    /** Paused: nobody. Locked: nobody local. */
+    private fun refused(from: Source) = paused || (from == Source.LOCAL && locked)
+
     fun setLevel(value: Int, from: Source = Source.LOCAL) {
+        if (refused(from)) return
+        if (from != Source.LOCAL && fallOwn) cancelFall() // the owner's sinking ball must not take control back
         source = from
         level = value.coerceIn(0, 100)
         changed(); radio.poke()
@@ -159,6 +198,7 @@ class ControlService : Service(), RemoteLink.Host {
 
     /** [restart] = play from the beginning; false when only tweaking parameters live. */
     fun selectPattern(p: PatternSpec, from: Source = Source.LOCAL, restart: Boolean = true) {
+        if (refused(from)) return
         source = from
         pattern = p
         if (restart) patternClock = 0.0
@@ -166,16 +206,88 @@ class ControlService : Service(), RemoteLink.Host {
     }
 
     fun setSpeed(value: Double, from: Source = Source.LOCAL) {
+        if (refused(from)) return
         source = from
-        speed = value.coerceIn(0.1, 10.0)
+        speed = (if (value.isFinite()) value else 1.0).coerceIn(0.1, 10.0) // remote input: NaN would crash the pattern clock
         changed()
     }
 
+    // ---- sinking ball: here, not in the UI, so it keeps going with the screen off ----
+
+    private var fallSet: ((Int) -> Unit)? = null
+    /** The ball drives this phone's toy (else a joined one). */
+    private var fallOwn = false
+    private var fallValue = 0.0
+    private var fallPerSec = 0.0
+    private var fallAt = 0L
+    private val fallStep = object : Runnable {
+        override fun run() {
+            val set = fallSet ?: return
+            val now = SystemClock.elapsedRealtime()
+            fallValue = (fallValue - fallPerSec * (now - fallAt) / 1000.0).coerceAtLeast(0.0)
+            fallAt = now
+            set(fallValue.roundToInt())
+            if (fallValue > 0) main.postDelayed(this, 50) else fallSet = null
+        }
+    }
+
+    /** Level sinks from [from] to 0 in [seconds], sent through [set] (own toy or a joined one). */
+    fun startFall(from: Int, seconds: Double, own: Boolean, set: (Int) -> Unit) {
+        cancelFall()
+        if (from <= 0 || seconds <= 0) return
+        fallOwn = own
+        fallSet = set; fallValue = from.toDouble(); fallPerSec = 100.0 / seconds
+        fallAt = SystemClock.elapsedRealtime()
+        main.postDelayed(fallStep, 50)
+    }
+
+    fun cancelFall() {
+        fallSet = null
+        main.removeCallbacks(fallStep)
+    }
+
+    fun cancelPeerFall() { if (fallSet != null && !fallOwn) cancelFall() }
+
     fun stopToy() {
+        cancelFall()
         source = Source.LOCAL
         level = 0
         output = 0
         changed(); radio.poke()
+    }
+
+    /** Owner's STOP: zero now and ignore everyone until [resume]. */
+    fun ownerStop() {
+        stopToy()
+        intifaceLevel = 0
+        if (!paused) { paused = true; changed(); notifyNow() }
+    }
+
+    /**
+     * Bluetooth off = STOP: nothing anyone sets meanwhile (a controller, Intiface) comes on when it is back,
+     * the owner resumes by hand. Also when the app starts with Bluetooth off.
+     */
+    private fun onBluetoothOff() = ownerStop()
+
+    /** Validated = the system reached the internet through it (not a captive portal or a dead Wi-Fi). */
+    private val netCallback = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: android.net.Network, caps: NetworkCapabilities) {
+            val now = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            if (now != online) { online = now; changed() }
+        }
+        override fun onLost(network: android.net.Network) { online = false; changed() }
+    }
+
+    /** Only unlocks: someone has to act again, the old action does not come back. */
+    fun resume() {
+        if (!paused) return
+        paused = false
+        changed(); notifyNow()
+    }
+
+    private fun notifyNow() {
+        notifiedOutput = output; lastNotify = SystemClock.elapsedRealtime()
+        getSystemService(NotificationManager::class.java).notify(1, notification())
     }
 
     fun saveCustomPreset(p: PatternSpec) {
@@ -190,51 +302,73 @@ class ControlService : Service(), RemoteLink.Host {
         changed(); remote.publishInfo()
     }
 
-    fun updateSettings(floor: Int = this.floor, frameMs: Int = this.frameMs, remoteCap: Int = this.remoteCap,
+    fun updateSettings(floor: Int = this.floor, remoteCap: Int = this.remoteCap,
                        txPower: Int = this.txPower,
                        title: String = this.title, description: String = this.description,
                        pageUrl: String = this.pageUrl, customBroker: String = this.customBroker,
-                       listedPublic: Boolean = this.listedPublic) {
+                       listedPublic: Boolean = this.listedPublic, alsoDefaults: Boolean = this.alsoDefaults,
+                       maxControllers: Int = this.maxControllers, lockWhenControlled: Boolean = this.lockWhenControlled) {
         val infoChanged = title != this.title || description != this.description || remoteCap != this.remoteCap
         val listingChanged = listedPublic != this.listedPublic || (listedPublic && infoChanged)
+        val brokersChanged = customBroker.trim() != this.customBroker || alsoDefaults != this.alsoDefaults
+        val limitChanged = maxControllers != this.maxControllers
         this.listedPublic = listedPublic
+        this.alsoDefaults = alsoDefaults
+        this.maxControllers = maxControllers.coerceIn(0, 20)
+        this.lockWhenControlled = lockWhenControlled
         this.floor = floor.coerceIn(0, 50)
-        this.frameMs = frameMs.coerceIn(30, 300)
         this.txPower = txPower.coerceIn(0, TX_POWERS.lastIndex)
         this.remoteCap = remoteCap.coerceIn(0, 100)
         this.title = title.take(80)
         this.description = description.take(2000)
         this.pageUrl = pageUrl.trim()
         this.customBroker = customBroker.trim()
-        radio.frameMs = this.frameMs.toLong()
         radio.txPower = TX_POWERS[this.txPower]
-        prefs.edit().putInt("floor", this.floor).putInt("frameMs", this.frameMs).putInt("txPower", this.txPower).putInt("remoteCap", this.remoteCap)
+        prefs.edit().putInt("floor", this.floor).putInt("txPower", this.txPower).putInt("remoteCap", this.remoteCap)
             .putString("title", this.title).putString("description", this.description)
             .putString("pageUrl", this.pageUrl).putString("broker", this.customBroker)
-            .putBoolean("public", this.listedPublic).apply()
-        if (infoChanged) remote.publishInfo()
-        if (listingChanged) remote.publishListing()
+            .putBoolean("public", this.listedPublic).putBoolean("alsoDefaults", this.alsoDefaults)
+            .putInt("maxControllers", this.maxControllers).putBoolean("lock", this.lockWhenControlled).apply()
+        // Throttled: a fader drag is many steps, each would be a signed message to every broker.
+        if (infoChanged) remote.infoChanged()
+        if (listingChanged) remote.listingChanged()
+        if (brokersChanged && remote.wanted) remote.room?.let { remote.start(it, RemoteLink.brokers(this.customBroker, this.alsoDefaults)) } // same room, new broker list
         changed()
+        if (limitChanged) remote.stateChanged()
     }
 
     // ---- remote ----
 
     /** Start sharing. Keeps the saved room (same link) unless [fresh] or password changes. */
     fun startRemote(fresh: Boolean, password: String?) {
-        val saved = prefs.getString("roomId", null)
-        val room = if (!fresh && saved != null && password == null) {
-            RemoteLink.Room(saved, Base64.getUrlDecoder().decode(prefs.getString("roomKey", "")), prefs.getString("roomLinkKey", null))
-        } else {
-            RemoteLink.newRoom(password).also {
-                prefs.edit().putString("roomId", it.id)
-                    .putString("roomKey", Base64.getUrlEncoder().withoutPadding().encodeToString(it.key))
-                    .putString("roomLinkKey", it.keyInLink).apply()
+        if (source == Source.REMOTE) stopToy() // old controllers lose the room: do not leave their level running
+        val brokers = RemoteLink.brokers(customBroker, alsoDefaults)
+        val gen = ++roomGen
+        // Saved room only with its signing key: rooms from before 1.2 have none, they get a new link.
+        val owner = Envelope.load(prefs.getString("roomSign", null))?.takeIf { !fresh && it.roomId == prefs.getString("roomId", null) }
+        val savedKey = Base64.getUrlDecoder().decode(prefs.getString("roomKey", ""))
+        val linkKey = prefs.getString("roomLinkKey", null)
+        // Empty password field: same room as before, with or without its password (the field is not kept).
+        // Dropping a password takes "New link".
+        if (owner != null && password == null) return remote.start(RemoteLink.Room(owner.roomId, savedKey, linkKey, owner), brokers)
+        Thread { // a password key takes PBKDF2 rounds: not on the main thread
+            // Same password as last time: same room, the link people have keeps working.
+            val same = owner != null && password != null && linkKey == null && RemoteLink.deriveKey(password, owner.roomId).contentEquals(savedKey)
+            val room = if (same) RemoteLink.Room(owner!!.roomId, savedKey, null, owner) else RemoteLink.newRoom(password)
+            main.post {
+                if (gen != roomGen) return@post // stopped or restarted meanwhile
+                prefs.edit().putString("roomId", room.id).putString("roomSign", room.owner!!.save())
+                    .putString("roomKey", Base64.getUrlEncoder().withoutPadding().encodeToString(room.key))
+                    .putString("roomLinkKey", room.keyInLink).apply()
+                remote.start(room, brokers)
             }
-        }
-        remote.start(room, if (customBroker.isNotEmpty()) listOf(customBroker) else RemoteLink.DEFAULT_BROKERS)
+        }.start()
     }
 
+    private var roomGen = 0
+
     fun stopRemote() {
+        roomGen++
         if (source == Source.REMOTE) stopToy()
         remote.stop()
     }
@@ -242,26 +376,31 @@ class ControlService : Service(), RemoteLink.Host {
     fun shareLink(): String? {
         val r = remote.room ?: return null
         val page = pageUrl.ifEmpty { DEFAULT_PAGE }
-        return RemoteLink.link(page, r, remote.brokerUrl.ifEmpty { RemoteLink.DEFAULT_BROKERS[0] })
+        return RemoteLink.link(page, r, customBroker, alsoDefaults)
     }
 
+    override fun maxControllers() = maxControllers
+
+    /** No title set: a name made from the room id, so each new link gets a new one. */
+    val shownTitle get() = title.ifBlank { remote.room?.let { RemoteLink.nameFor(it.id) } ?: "" }
+
     override fun info(): JSONObject = JSONObject()
-        .put("title", title).put("desc", description).put("cap", remoteCap)
+        .put("title", shownTitle).put("desc", description).put("cap", remoteCap)
         .put("presets", RemoteLink.presetsJson(presets))
 
     override fun listing(): JSONObject? = if (!listedPublic) null else JSONObject()
-        .put("title", title.ifBlank { "AP81" }).put("desc", description.take(300))
+        .put("title", shownTitle).put("desc", description.take(300))
 
     override fun state(): JSONObject = JSONObject()
         .put("level", level).put("out", output).put("speed", speed)
-        .put("source", source.name.lowercase()).put("pattern", pattern.toJson())
+        .put("source", source.name.lowercase()).put("pattern", pattern.toJson()).put("paused", paused)
 
     override fun onCommand(cmd: JSONObject) {
         when (cmd.optString("type")) {
             "level" -> setLevel(cmd.optInt("level", 0), Source.REMOTE)
             "pattern" -> cmd.optJSONObject("pattern")?.let { selectPattern(PatternSpec.fromJson(it), Source.REMOTE, cmd.optBoolean("restart", true)) }
             "speed" -> setSpeed(cmd.optDouble("speed", 1.0), Source.REMOTE)
-            "stop" -> stopToy()
+            "stop" -> if (!paused) stopToy() // a controller's stop is a level, not the owner's lock
         }
     }
 
@@ -276,6 +415,8 @@ class ControlService : Service(), RemoteLink.Host {
             if (source == Source.INTIFACE) stopToy()
             return
         }
+        if (paused) return
+        if (fallOwn) cancelFall()
         source = Source.INTIFACE
         intifaceLevel = value
         changed(); radio.poke()
@@ -285,20 +426,34 @@ class ControlService : Service(), RemoteLink.Host {
     fun quit() {
         if (stopping) return
         stopping = true
+        roomGen++ // a room still being made must not start after quit
         intiface.disconnect()
         remote.stop()
         peer.stop()
         stopToy()
-        main.postDelayed({
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-        }, 600)
+        quitAt = SystemClock.elapsedRealtime()
+        main.postDelayed(finishQuit, 100)
+    }
+
+    /** Goes when "0" has been on air for a few frames (the toy may miss one), or after 2 s whatever happens. */
+    private val finishQuit: Runnable = Runnable {
+        val now = SystemClock.elapsedRealtime()
+        val zero = radio.zeroOnAirSince
+        if (radio.advertising && radio.bluetoothOn && (zero == 0L || now - zero < 300) && now - quitAt < 2000) {
+            main.postDelayed(finishQuit, 50); return@Runnable
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        onQuit?.invoke()
+        stopSelf()
     }
 
     private fun changed() {
         // Keep CPU awake only while something moves or a link may send: else let the phone sleep.
         val busy = intiface.wanted || remote.wanted || peer.wanted || output > 0 || level > 0
-        if (busy && !wakeLock.isHeld) wakeLock.acquire(4 * 60 * 60 * 1000L)
+        // Timeout only as a safety net: renewed every hour while busy, so long sessions keep it.
+        if (busy && (!wakeLock.isHeld || SystemClock.elapsedRealtime() - wakeAt > 3_600_000)) {
+            wakeLock.acquire(4 * 60 * 60 * 1000L); wakeAt = SystemClock.elapsedRealtime()
+        }
         if (!busy && wakeLock.isHeld) wakeLock.release()
         remote.stateChanged()
         listener?.invoke()
@@ -306,7 +461,6 @@ class ControlService : Service(), RemoteLink.Host {
 
     private fun loadSettings() {
         floor = prefs.getInt("floor", 15)
-        frameMs = prefs.getInt("frameMs", 80)
         txPower = prefs.getInt("txPower", TX_POWERS.lastIndex).coerceIn(0, TX_POWERS.lastIndex)
         remoteCap = prefs.getInt("remoteCap", 100)
         title = prefs.getString("title", "") ?: ""
@@ -314,6 +468,9 @@ class ControlService : Service(), RemoteLink.Host {
         pageUrl = prefs.getString("pageUrl", "") ?: ""
         customBroker = prefs.getString("broker", "") ?: ""
         listedPublic = prefs.getBoolean("public", false)
+        alsoDefaults = prefs.getBoolean("alsoDefaults", false)
+        maxControllers = prefs.getInt("maxControllers", 0)
+        lockWhenControlled = prefs.getBoolean("lock", false)
         customPresets = try {
             val a = JSONArray(prefs.getString("custom", "[]"))
             (0 until a.length()).map { PatternSpec.fromJson(a.getJSONObject(it)) }
@@ -324,6 +481,9 @@ class ControlService : Service(), RemoteLink.Host {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
+        val stop = PendingIntent.getService(
+            this, 2, Intent(this, ControlService::class.java).setAction(if (paused) ACTION_RESUME else ACTION_STOP), PendingIntent.FLAG_IMMUTABLE
+        )
         val quit = PendingIntent.getService(
             this, 1, Intent(this, ControlService::class.java).setAction(ACTION_QUIT), PendingIntent.FLAG_IMMUTABLE
         )
@@ -331,28 +491,41 @@ class ControlService : Service(), RemoteLink.Host {
             .setSmallIcon(R.drawable.ic_notify)
             .setColor(0xFFEC407A.toInt())
             .setContentTitle(getString(R.string.app_name))
-            .setContentText(if (output > 0) getString(R.string.notify_level, output, getString(source.label)) else getString(R.string.notify_idle))
+            .setContentText(when {
+                paused -> getString(R.string.notify_paused)
+                output > 0 -> getString(R.string.notify_level, output, getString(source.label))
+                else -> getString(R.string.notify_idle)
+            })
             .setContentIntent(open)
             .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, getString(if (paused) R.string.resume else R.string.notify_stop), stop).build())
             .addAction(Notification.Action.Builder(null, getString(R.string.notify_quit), quit).build())
             .build()
     }
 
     override fun onDestroy() {
+        roomGen++ // a room still being made (PBKDF2 thread) must not start on a dead service
         main.removeCallbacksAndMessages(null)
+        try { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(netCallback) } catch (_: Exception) {}
         intiface.disconnect()
         remote.stop()
         peer.stop()
         radio.stop()
         if (wakeLock.isHeld) wakeLock.release()
+        if (crashRadio === radio) crashRadio = null
         listener = null
+        onQuit = null
         super.onDestroy()
     }
 
     companion object {
         const val CHANNEL = "control"
         const val ACTION_QUIT = "io.github.apxxplug.QUIT"
+        const val ACTION_STOP = "io.github.apxxplug.STOP"
+        const val ACTION_RESUME = "io.github.apxxplug.RESUME"
         const val PREFS = "apxxplug"
+        private var crashHandlerSet = false
+        @Volatile private var crashRadio: ToyRadio? = null
         /** Optional controller page for people without the app; the app itself reads the same links. */
         const val DEFAULT_PAGE = "https://apxxplug.github.io/"
 
@@ -361,7 +534,9 @@ class ControlService : Service(), RemoteLink.Host {
             AdvertisingSetParameters.TX_POWER_ULTRA_LOW,
             AdvertisingSetParameters.TX_POWER_LOW,
             AdvertisingSetParameters.TX_POWER_MEDIUM,
-            AdvertisingSetParameters.TX_POWER_HIGH,
+            // Android 17 lets apps ask for the hardware maximum; before that +1 dBm is the cap
+            if (android.os.Build.VERSION.SDK_INT >= 37) AdvertisingSetParameters.TX_POWER_MAX_AVAILABLE
+            else AdvertisingSetParameters.TX_POWER_HIGH,
         )
 
         /** 0 stays off; 1..100 spread over floor..100 so the whole slider is usable. */

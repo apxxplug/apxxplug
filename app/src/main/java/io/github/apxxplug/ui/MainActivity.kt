@@ -64,16 +64,20 @@ class MainActivity : Activity() {
         val setPattern: (ControlService, PatternSpec, Boolean) -> Unit,
         val stop: (ControlService) -> Unit,
         val canSave: Boolean,
+        /** Null when the controls may be used, else why not. */
+        val blocked: (ControlService) -> String?,
     )
 
     private val own = Target(
         level = { it.level }, speed = { it.speed }, pattern = { it.pattern }, presets = { it.presets },
         setLevel = { s, v -> s.setLevel(v) }, setSpeed = { s, v -> s.setSpeed(v) },
         setPattern = { s, p, restart ->
+            // A live tweak keeps whoever is in control in control, but it is still the owner's hand: the lock applies.
             val from = if (restart || s.source == ControlService.Source.INTIFACE) ControlService.Source.LOCAL else s.source
-            s.selectPattern(p, from, restart)
+            if (!s.locked) s.selectPattern(p, from, restart)
         },
-        stop = { it.stopToy() }, canSave = true,
+        stop = { if (it.paused) it.resume() else it.ownerStop() }, canSave = true,
+        blocked = { s -> when { s.paused -> getString(R.string.paused_help); s.locked -> getString(R.string.locked_help); else -> null } },
     )
 
     private val peer = Target(
@@ -85,6 +89,7 @@ class MainActivity : Activity() {
         setSpeed = { s, v -> s.peer.sendSoon(JSONObject().put("type", "speed").put("speed", v)) },
         setPattern = { s, p, restart -> s.peer.sendSoon(JSONObject().put("type", "pattern").put("pattern", p.toJson()).put("restart", restart)) },
         stop = { it.peer.stopToy() }, canSave = false,
+        blocked = { s -> if (s.peer.canControl) null else s.peer.statusText() },
     )
 
     private var service: ControlService? = null
@@ -101,10 +106,16 @@ class MainActivity : Activity() {
     private val tabButtons = mutableListOf<TextView>()
     private lateinit var linkIn: EditText
     private lateinit var peerPw: EditText
+    /** Problems the user can fix (permission, Bluetooth, internet, battery), shown above every tab. */
+    private lateinit var warningBox: LinearLayout
+    private var shownWarnings = ""
+    private var warnedAt = 0L
+    private var warnKey: String? = "-"
 
+    private var bound = false
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            service = (binder as ControlService.LocalBinder).service.also { it.listener = ::scheduleRender }
+            service = (binder as ControlService.LocalBinder).service.also { it.listener = ::scheduleRender; it.onQuit = ::finish }
             showTab(tab)
             if (pendingJoin) { pendingJoin = false; joinFromField() }
             render()
@@ -118,7 +129,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildUi()
-        takeLink(intent)
+        // Not on rotation or relaunch from recents: that would re-join a room the user already left.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) takeLink(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -129,21 +141,84 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         val missing = permissions().filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isEmpty()) startAndBind() else requestPermissions(missing.toTypedArray(), 1)
+        if (missing.isEmpty()) startAndBind() else askPermissions(missing)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        showWarnings(force = true) // back from system settings: things may be fixed now
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
-        val required = permissions().filter { it != Manifest.permission.POST_NOTIFICATIONS }
-        if (required.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) startAndBind()
-        else toast(R.string.need_bt)
+        if (requiredPermissions().all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) startAndBind()
+        showWarnings(force = true)
+    }
+
+    private fun requiredPermissions() = permissions().filter { it != Manifest.permission.POST_NOTIFICATIONS }
+
+    /** Android stops showing the dialog after the user said no twice: then only the app's settings page can grant it. */
+    private fun askPermissions(missing: List<String>, byUser: Boolean = false) {
+        if (byUser && prefs.getBoolean("askedPerm", false) && missing.none { shouldShowRequestPermissionRationale(it) }) return openAppSettings()
+        prefs.edit().putBoolean("askedPerm", true).apply()
+        requestPermissions(missing.toTypedArray(), 1)
+    }
+
+    private fun openAppSettings() =
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+
+    /** Message, button label, fix. Checked again on every return to the app and at most once a second while it runs. */
+    private fun warnings(): List<Triple<Int, Int, () -> Unit>> = buildList {
+        val missing = requiredPermissions().filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        val bt = getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
+        if (missing.isNotEmpty()) add(Triple(R.string.warn_perm, R.string.fix_grant) { askPermissions(missing, byUser = true) })
+        else if (bt?.isEnabled == false) add(Triple(R.string.warn_bt_off, R.string.fix_bt) {
+            try { startActivity(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
+            catch (_: Exception) { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+        })
+        val s = service
+        if (s != null && !s.online && (s.remote.wanted || s.peer.wanted))
+            add(Triple(R.string.warn_net, R.string.fix_settings) { startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) })
+        if (getSystemService(android.app.ActivityManager::class.java).isBackgroundRestricted)
+            add(Triple(R.string.warn_background, R.string.fix_settings) { openAppSettings() })
+        if (!getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName))
+            add(Triple(R.string.warn_battery, R.string.fix_battery) {
+                try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+                catch (_: Exception) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            })
+        if (!getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
+            add(Triple(R.string.warn_notify, R.string.fix_settings) {
+                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            })
+    }
+
+    private fun showWarnings(force: Boolean = false) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && now - warnedAt < 1000) return
+        warnedAt = now
+        val list = warnings()
+        val sig = list.joinToString { "${it.first}" }
+        if (sig == shownWarnings) return
+        shownWarnings = sig
+        warningBox.removeAllViews()
+        for ((msg, label, fix) in list) warningBox.put(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = shape(FIELD); setPadding(dp(14), dp(8), dp(8), dp(8))
+            addView(text(getString(msg), 14f, ORANGE), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(button(getString(label), ACC) { fix() }.apply { minHeight = dp(40); textSize = 14f },
+                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
+        }, 6)
+        warningBox.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
     }
 
     override fun onStop() {
+        currentFocus?.clearFocus() // a field being edited saves now
         service?.let { s ->
             s.listener = null
+            s.onQuit = null
             if (s.peer.wanted && !s.peer.joining) s.peer.stop() // only browsing the list: no need in background
-            unbindService(connection)
         }
+        if (bound) unbindService(connection) // also when stopped before the service connected
+        bound = false
         service = null
         super.onStop()
     }
@@ -159,16 +234,17 @@ class MainActivity : Activity() {
     }
 
     private fun startAndBind() {
-        if (service != null) return
+        if (bound) return
         val intent = Intent(this, ControlService::class.java)
         startForegroundService(intent)
-        bindService(intent, connection, 0)
+        bound = bindService(intent, connection, 0)
     }
 
     /** A control link opened or shared to the app goes to the Join tab and connects. */
     private fun takeLink(intent: Intent?) {
         val text = intent?.getStringExtra(Intent.EXTRA_TEXT) ?: intent?.dataString ?: return
         if (RemoteClient.parseLink(text) == null) return
+        setIntent(Intent()) // used up
         linkIn.setText(text.trim())
         showTab(2)
         if (service != null) joinFromField() else pendingJoin = true
@@ -177,13 +253,14 @@ class MainActivity : Activity() {
     private fun joinFromField() {
         val s = service ?: return
         val l = RemoteClient.parseLink(linkIn.text.toString()) ?: return toast(R.string.not_link)
-        join(s, l.room, l.key, l.broker)
+        join(s, l.room, l.key, l.broker, l.alsoDefaults, l.check)
     }
 
-    private fun join(s: ControlService, room: String, key: String?, broker: String?) {
+    private fun join(s: ControlService, room: String, key: String?, broker: String?, alsoDefaults: Boolean = false, check: String? = null) {
         val pw = peerPw.text.toString()
         if (key == null && pw.isEmpty()) return toast(R.string.need_password)
-        s.peer.join(room, key, pw, broker)
+        s.cancelPeerFall() // a ball still sinking for the last room must not send to this one
+        s.peer.join(room, key, pw, broker, alsoDefaults, check)
     }
 
     // ---------------------------------------------------------------- layout
@@ -205,12 +282,18 @@ class MainActivity : Activity() {
                 setOnClickListener { showTab(i) }
             }.also { bar.addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
         }
+        warningBox = column().apply { setPadding(dp(12), 0, dp(12), dp(6)); visibility = View.GONE }
         val root = column().apply {
+            addView(warningBox)
             addView(pagesBox, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(bar)
             setOnApplyWindowInsetsListener { v, insets -> // edge-to-edge since Android 15: keep clear of bars
-                val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
-                v.setPadding(b.left, b.top, b.right, b.bottom)
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+                    v.setPadding(b.left, b.top, b.right, b.bottom)
+                } else @Suppress("DEPRECATION") { // Android 10: system window insets include the keyboard
+                    v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                }
                 insets
             }
             isFocusableInTouchMode = true // text fields do not grab focus on start
@@ -252,7 +335,7 @@ class MainActivity : Activity() {
             val others = if (s.remote.connected && s.remote.controllers > 0) " · " + getString(R.string.people_n, s.remote.controllers) else ""
             who.text = getString(R.string.controlled_by, getString(s.source.label)) + others
         }
-        controlPanel(body, own, "own")
+        controlPanel(body.put(column(), 0), own, "own")
     }
 
     private fun sharePage(body: LinearLayout) {
@@ -264,8 +347,10 @@ class MainActivity : Activity() {
         val toggle = button(getString(R.string.share_start), ACC) {
             val s = service ?: return@button
             if (s.remote.wanted) return@button s.stopRemote()
+            val pw = password.text.toString().ifEmpty { null }
+            if (pw != null && pw.length < MIN_PASSWORD) return@button toast(getString(R.string.password_short, MIN_PASSWORD))
             s.updateSettings(title = title.text.toString(), description = desc.text.toString())
-            s.startRemote(fresh = false, password = password.text.toString().ifEmpty { null })
+            s.startRemote(fresh = false, password = pw)
         }.apply { minHeight = dp(60) }
         body.put(toggle, 16)
         val status = help("")
@@ -279,8 +364,10 @@ class MainActivity : Activity() {
                 button(getString(R.string.send)) { service?.shareLink()?.let { share(getString(R.string.share_text, it)) } },
                 button(getString(R.string.new_link)) {
                     val s = service ?: return@button
+                    val pw = password.text.toString().ifEmpty { null }
+                    if (pw != null && pw.length < MIN_PASSWORD) return@button toast(getString(R.string.password_short, MIN_PASSWORD))
                     s.updateSettings(title = title.text.toString(), description = desc.text.toString())
-                    s.startRemote(fresh = true, password = password.text.toString().ifEmpty { null })
+                    s.startRemote(fresh = true, password = pw)
                     toast(R.string.new_link_done)
                 },
             ))
@@ -297,12 +384,27 @@ class MainActivity : Activity() {
         body.put(header(getString(R.string.access)))
         body.put(password)
         body.put(help(getString(R.string.password_help)))
-        val listed = Switch(this).apply {
-            text = getString(R.string.list_public); textSize = 16f; setTextColor(INK)
-            setOnCheckedChangeListener { _, on -> if (!syncing) service?.updateSettings(listedPublic = on) }
+        val listed = switch(getString(R.string.list_public)) { s, on ->
+            val wasOpen = s.listedPublic && s.remote.wanted && s.remote.room?.keyInLink != null
+            s.updateSettings(listedPublic = on)
+            // The list carried the key: anyone may have kept it. Offer to shut them out.
+            if (!on && wasOpen) android.app.AlertDialog.Builder(this)
+                .setTitle(R.string.unlist_title).setMessage(R.string.unlist_msg)
+                .setPositiveButton(R.string.new_link) { _, _ -> service?.let { it.startRemote(fresh = true, password = null); toast(R.string.new_link_done) } }
+                .setNegativeButton(R.string.keep_link, null)
+                .show()
         }
         body.put(listed, 12)
         body.put(help(getString(R.string.list_public_help)))
+        val customOnly = help(getString(R.string.list_custom_only)).apply { setTextColor(ORANGE) }
+        body.put(customOnly, 6)
+        fader(body, getString(R.string.limit_label), 0.0, 10.0,
+            fmt = { if (it.roundToInt() == 0) getString(R.string.limit_none) else "${it.roundToInt()}" },
+            get = { it.maxControllers.toDouble() }, set = { s, v -> s.updateSettings(maxControllers = v.roundToInt()) })
+        body.put(help(getString(R.string.limit_help)))
+        val lock = switch(getString(R.string.lock_label)) { s, on -> s.updateSettings(lockWhenControlled = on) }
+        body.put(lock, 12)
+        body.put(help(getString(R.string.lock_help)))
 
         renderers += { s ->
             toggle.text = getString(if (s.remote.wanted) R.string.share_stop else R.string.share_start)
@@ -315,6 +417,9 @@ class MainActivity : Activity() {
             linkCard.visibility = if (s.remote.wanted) View.VISIBLE else View.GONE
             link.text = s.shareLink() ?: ""
             if (listed.isChecked != s.listedPublic) listed.isChecked = s.listedPublic
+            if (lock.isChecked != s.lockWhenControlled) lock.isChecked = s.lockWhenControlled
+            title.hint = if (s.title.isBlank() && s.shownTitle.isNotEmpty()) s.shownTitle else getString(R.string.hint_title)
+            customOnly.visibility = if (s.listedPublic && s.customBroker.isNotEmpty() && !s.alsoDefaults) View.VISIBLE else View.GONE
         }
     }
 
@@ -328,9 +433,15 @@ class MainActivity : Activity() {
         pick.put(button(getString(R.string.connect), ACC) { joinFromField() }.apply { minHeight = dp(56) }, 12)
         pick.put(header(getString(R.string.public_list)))
         val listStatus = help("")
+        val search = field(getString(R.string.search_hint))
         val list = column()
-        pick.put(listStatus); pick.put(list, 0)
+        pick.put(listStatus); pick.put(search); pick.put(list, 0)
         var shownList = ""
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(e: android.text.Editable?) { shownList = "?"; scheduleRender() }
+            override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
+            override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
+        })
 
         val room = column()
         val title = text("", 22f, bold = true)
@@ -346,7 +457,7 @@ class MainActivity : Activity() {
         val controls = column()
         controlPanel(controls, peer, "peer")
         room.put(controls, 0)
-        room.put(button(getString(R.string.disconnect)) { service?.peer?.let { it.stop(); it.browse() } }, 16)
+        room.put(button(getString(R.string.disconnect)) { service?.let { it.cancelPeerFall(); it.peer.stop(); it.peer.browse() } }, 16)
         body.put(pick, 0); body.put(room, 0)
 
         renderers += { s ->
@@ -361,21 +472,23 @@ class MainActivity : Activity() {
             val st = p.state
             big.text = if (st == null || !st.optBoolean("online", true)) "–" else "${st.optInt("out")}%"
 
-            val rooms = if (p.wanted && !p.joining) p.publicRooms() else emptyList()
-            listStatus.text = when {
+            val all = if (p.wanted && !p.joining) p.publicRooms() else emptyList()
+            val q = search.text.toString().trim()
+            val rooms = if (q.isEmpty()) all else all.filter { it.title.contains(q, true) || it.desc.contains(q, true) }
+                listStatus.text = when {
                 !p.connected -> p.status
-                rooms.isEmpty() -> getString(R.string.list_empty)
-                else -> getString(R.string.list_n, rooms.size)
+                all.isEmpty() -> getString(R.string.list_empty)
+                else -> getString(R.string.list_n, all.size)
             }
             val sig = rooms.joinToString("|") { it.room + it.title + it.desc + it.key }
             if (sig != shownList) {
                 shownList = sig
                 list.removeAllViews()
-                val broker = p.brokerUrl
                 for (l in rooms) list.put(card().apply {
                     put(text(l.title.ifBlank { getString(R.string.toy) }, 18f, bold = true), 0)
                     if (l.desc.isNotBlank()) put(text(l.desc, 14f, MUTE), 4)
-                    put(button(getString(if (l.key != null) R.string.control else R.string.control_pw), ACC) { service?.let { join(it, l.room, l.key, broker) } })
+                    // Owners are on all default brokers: join through the default list, whichever is up.
+                    put(button(getString(if (l.key != null) R.string.control else R.string.control_pw), ACC) { service?.let { join(it, l.room, l.key, null, check = l.check) } })
                 })
             }
         }
@@ -406,9 +519,6 @@ class MainActivity : Activity() {
         fader(body, getString(R.string.floor), 0.0, 50.0, fmt = { "${it.roundToInt()}%" }, get = { it.floor.toDouble() },
             set = { s, v -> s.updateSettings(floor = v.roundToInt()) })
         body.put(help(getString(R.string.floor_help)))
-        fader(body, getString(R.string.frame), 30.0, 200.0, fmt = { "${it.roundToInt()} ms" }, get = { it.frameMs.toDouble() },
-            set = { s, v -> s.updateSettings(frameMs = v.roundToInt()) })
-        body.put(help(getString(R.string.frame_help)))
 
         body.put(header(getString(R.string.range_title)))
         chips(body, 4, { resources.getStringArray(R.array.tx_power).toList() }, { it.txPower }) { i ->
@@ -422,7 +532,23 @@ class MainActivity : Activity() {
         val broker = field(getString(R.string.hint_broker)).apply { setText(prefs.getString("broker", "")) }
         body.put(page); body.put(broker)
         saveWhenEdited(page) { s, v -> s.updateSettings(pageUrl = v) }
-        saveWhenEdited(broker) { s, v -> s.updateSettings(customBroker = v) }
+        // Broker: only when done typing (keyboard "done" or leaving the field), each change reconnects the room.
+        val saveBroker = {
+            val v = broker.text.toString().trim()
+            if (v.isNotEmpty() && !Regex("wss?://[^\\s/]+.*").matches(v)) toast(R.string.st_bad_broker)
+            else service?.updateSettings(customBroker = v)
+            Unit
+        }
+        broker.setOnFocusChangeListener { _, has -> if (!has) saveBroker() }
+        broker.setOnEditorActionListener { _, _, _ -> saveBroker(); broker.clearFocus(); false }
+        val defaults = switch(getString(R.string.also_defaults)) { s, on -> s.updateSettings(alsoDefaults = on) }
+        val defaultsHelp = help(getString(R.string.also_defaults_help))
+        body.put(defaults, 12); body.put(defaultsHelp)
+        renderers += { s ->
+            if (defaults.isChecked != s.alsoDefaults) defaults.isChecked = s.alsoDefaults
+            val show = if (s.customBroker.isEmpty()) View.GONE else View.VISIBLE
+            defaults.visibility = show; defaultsHelp.visibility = show
+        }
 
         body.put(header(getString(R.string.phone)))
         body.put(button(getString(R.string.battery)) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) })
@@ -474,19 +600,29 @@ class MainActivity : Activity() {
         boxes.forEach { body.put(it, 10) }
 
         val stop = button(getString(R.string.stop), RED) {
-            pads.forEach { it.cancelFall() }
-            service?.let(t.stop)
+            service?.let { it.cancelFall(); t.stop(it) }
         }.apply { textSize = 26f; minHeight = dp(72) }
-        body.put(stop, 14)
+        val why = help("").apply { gravity = Gravity.CENTER }
+        body.put(why, 10)
+        body.put(stop, 6)
 
         chips(body, 2, { listOf(getString(R.string.ball_stays), getString(R.string.ball_falls)) }, { if (fall) 1 else 0 }) { i ->
             fall = i == 1; prefs.edit().putBoolean("$key.fall", fall).apply()
+            service?.let { s -> if (fall) s.startFall(t.level(s), fallSec, t === own) { v -> t.setLevel(s, v) } else s.cancelFall() } // a resting ball sinks at once
         }
         val fallBox = column()
         fader(fallBox, getString(R.string.fall_time), 1.0, 60.0, log = true, fmt = { "%.1f s".format(it) }, get = { fallSec },
             set = { _, v -> fallSec = v; prefs.edit().putFloat("$key.fallSec", v.toFloat()).apply() })
         body.put(fallBox, 0)
 
+        for (b in binds) if (b.xAxis == 1 || b.yAxis == 1) {
+            b.pad.onPress = { service?.cancelFall() }
+            // From where the finger left the ball: a joined toy's state lags behind it.
+            b.pad.onRelease = { service?.let { s ->
+                val from = ((if (b.yAxis == 1) b.pad.vy else b.pad.vx) * 100).roundToInt()
+                if (fall) s.startFall(from, fallSec, t === own) { v -> t.setLevel(s, v) }
+            } }
+        }
         for (b in binds) b.pad.onChange = { x, y ->
             service?.let { s ->
                 for ((axis, v) in listOf(b.xAxis to x, b.yAxis to y)) when (axis) {
@@ -502,7 +638,7 @@ class MainActivity : Activity() {
             val tempo = (ln(t.speed(s) / 0.25) / ln(16.0)).toFloat().coerceIn(0f, 1f)
             for (b in binds) {
                 fun v(axis: Int) = when (axis) { 1 -> power; 2 -> tempo; else -> 0f }
-                b.pad.fallPerSec = if (fall && (b.xAxis == 1 || b.yAxis == 1)) (1 / fallSec).toFloat() else 0f
+                b.pad.sinks = fall && (b.xAxis == 1 || b.yAxis == 1)
                 b.pad.show(v(b.xAxis), v(b.yAxis))
             }
         }
@@ -512,6 +648,23 @@ class MainActivity : Activity() {
             service?.let { s -> t.presets(s).getOrNull(i)?.let { t.setPattern(s, it, true) } }
         }
         patternEditor(body, t)
+
+        // Stopped or handed over: everything but STOP greys out. The service refuses anyway; this only shows it.
+        renderers += { s ->
+            val reason = t.blocked(s)
+            why.text = reason ?: ""
+            why.visibility = if (reason == null) View.GONE else View.VISIBLE
+            val resume = t === own && s.paused
+            stop.text = getString(if (resume) R.string.resume else R.string.stop)
+            tint(stop, if (resume) ORANGE else RED)
+            for (i in 0 until body.childCount) body.getChildAt(i).let { if (it !== stop && it !== why) enable(it, reason == null) }
+        }
+    }
+
+    private fun enable(v: View, on: Boolean) {
+        v.alpha = if (on) 1f else 0.35f
+        fun walk(x: View) { x.isEnabled = on; if (x is android.view.ViewGroup) for (i in 0 until x.childCount) walk(x.getChildAt(i)) }
+        walk(v)
     }
 
     private fun patternEditor(body: LinearLayout, t: Target) {
@@ -605,6 +758,11 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun switch(label: String, set: (ControlService, Boolean) -> Unit) = Switch(this).apply {
+        text = label; textSize = 16f; setTextColor(INK)
+        setOnCheckedChangeListener { _, on -> if (!syncing) service?.let { set(it, on) } }
+    }
+
     private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
     private fun <V : View> LinearLayout.put(v: V, top: Int = 10, heightDp: Int = 0): V {
@@ -669,7 +827,11 @@ class MainActivity : Activity() {
     }
 
     private fun render() {
-        val s = service ?: return
+        val s = service
+        // Binder calls: only when Bluetooth, network or sharing changed (resume and permission results force it).
+        val key = s?.let { "${it.radioError}|${it.online}|${it.remote.wanted}|${it.peer.wanted}" }
+        if (key != warnKey) { warnKey = key; showWarnings(force = true) }
+        if (s == null) return
         syncing = true
         try { renderers.forEach { it(s) } } finally { syncing = false }
     }
@@ -696,7 +858,9 @@ class MainActivity : Activity() {
 
     companion object {
         /** Device name Intiface knows the toy by: set the same name in Intiface's websocket device config. */
-        const val IDENTIFIER = "AP81"
+        const val IDENTIFIER = "APxxPlug" // Intiface matches this name to the omobo protocol
+        /** Room id and ciphertext are public on the broker, so a short password falls to offline guessing. */
+        const val MIN_PASSWORD = 8
         const val REPO_URL = "https://github.com/apxxplug/apxxplug"
         const val BG = 0xFF141216.toInt()
         const val CARD = 0xFF1F1C22.toInt()

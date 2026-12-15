@@ -35,6 +35,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug" // installs next to the release build
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

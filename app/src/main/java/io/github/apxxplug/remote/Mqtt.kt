@@ -3,30 +3,52 @@ package io.github.apxxplug.remote
 import java.io.ByteArrayOutputStream
 
 /**
- * Just enough MQTT 3.1.1 for one room: CONNECT (+ last will), SUBSCRIBE, PUBLISH QoS 0 (+ retain),
- * PINGREQ, DISCONNECT. Transport is a WebSocket ("mqtt" subprotocol), one MQTT packet per frame:
- * public brokers (HiveMQ, EMQX) send it that way. The web page has the same codec in JS.
+ * Just enough MQTT 3.1.1 for one room: CONNECT, SUBSCRIBE, PUBLISH QoS 0 (+ retain, to clear old retained data),
+ * PINGREQ, DISCONNECT. Transport is a WebSocket ("mqtt" subprotocol). Public brokers (HiveMQ, EMQX)
+ * send one packet per frame, others may pack several or split one: [Reader] handles both.
+ * The web page has the same codec in JS.
  */
 object Mqtt {
     class Publish(val topic: String, val payload: ByteArray)
 
-    fun connect(clientId: String, keepAliveS: Int, willTopic: String?, willPayload: ByteArray?, willRetain: Boolean): ByteArray {
+    fun connect(clientId: String, keepAliveS: Int): ByteArray {
         val body = ByteArrayOutputStream()
         body.str("MQTT"); body.write(4) // protocol level 3.1.1
-        var flags = 0x02 // clean session
-        if (willTopic != null) flags = flags or 0x04 or (if (willRetain) 0x20 else 0)
-        body.write(flags)
+        body.write(0x02) // clean session
         body.write(keepAliveS shr 8); body.write(keepAliveS and 0xFF)
         body.str(clientId)
-        if (willTopic != null) { body.str(willTopic); body.bin(willPayload ?: ByteArray(0)) }
         return packet(0x10, body.toByteArray())
     }
 
-    fun subscribe(packetId: Int, topic: String): ByteArray {
+    fun subscribe(packetId: Int, vararg topics: String): ByteArray {
         val body = ByteArrayOutputStream()
         body.write(packetId shr 8); body.write(packetId and 0xFF)
-        body.str(topic); body.write(0) // QoS 0
+        for (t in topics) { body.str(t); body.write(0) } // QoS 0
         return packet(0x82, body.toByteArray())
+    }
+
+    /** Cuts the incoming byte stream into whole packets, whatever the frame boundaries. */
+    class Reader {
+        private var buf = ByteArray(0)
+
+        fun feed(bytes: ByteArray): List<ByteArray> {
+            buf += bytes
+            val out = mutableListOf<ByteArray>()
+            while (true) {
+                var i = 1; var len = 0; var mul = 1
+                while (true) {
+                    if (i >= buf.size) return out // header not complete yet
+                    val b = buf[i++].toInt() and 0xFF
+                    len += (b and 0x7F) * mul; mul *= 128
+                    if (b and 0x80 == 0) break
+                    if (i > 4) { buf = ByteArray(0); return out } // broken length: drop the stream
+                }
+                if (len > MAX_PACKET) { buf = ByteArray(0); return out } // nothing of ours is this big: do not buffer it
+                if (buf.size < i + len) return out
+                out += buf.copyOfRange(0, i + len)
+                buf = buf.copyOfRange(i + len, buf.size)
+            }
+        }
     }
 
     fun publish(topic: String, payload: ByteArray, retain: Boolean): ByteArray {
@@ -35,6 +57,7 @@ object Mqtt {
         return packet(0x30 or (if (retain) 1 else 0), body.toByteArray())
     }
 
+    const val MAX_PACKET = 1_000_000
     val PINGREQ = byteArrayOf(0xC0.toByte(), 0)
     val DISCONNECT = byteArrayOf(0xE0.toByte(), 0)
 

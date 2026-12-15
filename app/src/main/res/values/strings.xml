@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">APxxPlug</string>
-    <string name="need_bt">Without Bluetooth permission the app can\'t control the toy.</string>
     <string name="not_link">This is not an APxxPlug link. Copy the whole link from the owner.</string>
     <string name="need_password">This toy is password protected: enter the password first.</string>
     <string name="tab_own">My toy</string>
@@ -20,6 +19,7 @@
     <string name="hint_title">Title, e.g. whose toy it is</string>
     <string name="hint_desc">Description for controllers (optional)</string>
     <string name="hint_password">Password (optional)</string>
+    <string name="password_short">The password needs at least %d characters.</string>
     <string name="share_start">Start sharing</string>
     <string name="share_stop">Stop sharing</string>
     <string name="link_label">Control link</string>
@@ -33,7 +33,18 @@
     <string name="access">Access</string>
     <string name="password_help">Without a password the link alone is enough. With a password the link carries no key and the password is needed too. A new password takes effect with the next sharing or a new link.</string>
     <string name="list_public">Show on the public list</string>
-    <string name="list_public_help">Anyone who opens the list in the app or on the website sees the title and description and can control the toy within the power limit.</string>
+    <string name="list_public_help">Anyone who opens the list in the app or on the website sees the title and description and can control the toy within the power limit. With a password the toy is on the list too, but people need the password to control it.</string>
+    <string name="unlist_title">Make a new link?</string>
+    <string name="unlist_msg">The toy is off the public list, but someone could have saved the link from the list and still control it. A new link shuts them out. People you trust will need the new link.</string>
+    <string name="keep_link">Keep the link</string>
+    <string name="limit_label">People at once</string>
+    <string name="limit_none">no limit</string>
+    <string name="limit_help">When the room is full, others wait until someone leaves.</string>
+    <string name="lock_label">Hand over control</string>
+    <string name="lock_help">While someone is in your room or Intiface is in control, the controls on this phone lock. STOP always works.</string>
+    <string name="also_defaults">Announce on the default brokers too</string>
+    <string name="also_defaults_help">Controllers reach the toy even when your broker is down. The public list is always on the default brokers.</string>
+    <string name="search_hint">Search names and descriptions</string>
     <string name="not_sharing">You are not sharing.</string>
     <string name="sharing_n">Sharing · people connected: %d</string>
     <string name="peer_title">Control someone\'s toy</string>
@@ -48,14 +59,12 @@
     <string name="list_n">Available now: %d</string>
     <string name="control">Control</string>
     <string name="control_pw">Control (password needed)</string>
-    <string name="intiface_help">Control from games, videos and other buttplug.io apps. In Intiface Central turn on Device Websocket Server, then in Devices add a Websocket Device: protocol omobo, name AP81.</string>
+    <string name="intiface_help">Control from games, videos and other buttplug.io apps. In Intiface Central turn on Device Websocket Server, then in Devices add a Websocket Device: protocol omobo, address APxxPlug.</string>
     <string name="intiface_connect">Connect to Intiface</string>
     <string name="intiface_disconnect">Disconnect Intiface</string>
     <string name="calibration">Toy calibration</string>
     <string name="floor">Start threshold</string>
     <string name="floor_help">Below this power the toy only hums. 1% in the app maps to this value, 100% stays 100%.</string>
-    <string name="frame">Radio frame gap</string>
-    <string name="frame_help">Lower is smoother. Raise it if the toy misses changes.</string>
     <string name="range_title">Broadcast range</string>
     <string name="range_help">Full by default for the best reach to a toy inside the body. Lower it before leaving home so only a toy next to the phone reacts, not a stranger\'s toy nearby. Broadcast toys have no pairing, so range is the only guard.</string>
     <string name="internet_adv">Internet connection (advanced)</string>
@@ -98,6 +107,13 @@
     <string name="channel_control">Control</string>
     <string name="notify_level">Vibration %1$d%% (%2$s)</string>
     <string name="notify_idle">Ready</string>
+    <string name="notify_stop">Stop</string>
+    <string name="resume">Resume</string>
+    <string name="notify_paused">Stopped. Nothing moves until you resume.</string>
+    <string name="paused_help">Stopped: nobody can control the toy until you press Resume.</string>
+    <string name="locked_help">Control handed over. Only STOP works here.</string>
+    <string name="st_paused">the owner stopped the toy</string>
+    <string name="st_full">room is full, waiting for a free place</string>
     <string name="notify_quit">Stop and exit</string>
     <string name="st_off">off</string>
     <string name="st_key">preparing key…</string>
@@ -124,6 +140,19 @@
     <string name="radio_no_adv">This phone can\'t broadcast BLE</string>
     <string name="radio_error">Broadcast: %s</string>
     <string name="radio_rejected">Broadcast refused (status %d)</string>
+    <string name="st_no_answer">the broker does not answer</string>
+    <string name="st_owner_elsewhere">owner silent, trying the next broker</string>
+    <string name="warn_perm">Bluetooth permission is missing: the app can\'t control the toy.</string>
+    <string name="warn_bt_off">Bluetooth is off: the toy gets nothing.</string>
+    <string name="warn_net">No internet: remote control does not work until it is back.</string>
+    <string name="warn_battery">Battery optimization is on: the phone may cut the app off with the screen off.</string>
+    <string name="warn_background">Background use is restricted for this app: the phone will cut it off.</string>
+    <string name="warn_notify">Notifications are off: no STOP button in the notification.</string>
+    <string name="fix_grant">Grant</string>
+    <string name="fix_bt">Turn on</string>
+    <string name="fix_battery">Turn off</string>
+    <string name="fix_settings">Settings</string>
+    <string name="list_custom_only">Only your own broker is set: the public list in the app and on the website uses the default brokers, so nobody will see you there. Turn on “Announce on the default brokers too” in Settings.</string>
     <string-array name="modes">
         <item>Sliders</item>
         <item>Vertical</item>

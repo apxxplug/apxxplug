@@ -25,6 +25,7 @@ class IntifaceLink(
     private val client = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS) // Intiface pings every 10 s, OkHttp answers pongs itself
+        .pingInterval(5, TimeUnit.SECONDS) // a dead link fails the socket in ~10 s: the toy stops, reconnect runs
         .build()
 
     var status = ctx.getString(R.string.st_disconnected); private set
@@ -35,6 +36,7 @@ class IntifaceLink(
     private var url = ""
     private var handshake = ""
     private var retries = 0
+    private var upSince = 0L
     private val reconnect = Runnable { open() }
 
     fun connect(url: String, identifier: String, address: String) {
@@ -66,7 +68,7 @@ class IntifaceLink(
         ws = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 webSocket.send(handshake)
-                main.post { if (ws === webSocket) { retries = 0; setState(true, ctx.getString(R.string.st_intiface_ok)) } }
+                main.post { if (ws === webSocket) { upSince = android.os.SystemClock.elapsedRealtime(); setState(true, ctx.getString(R.string.st_intiface_ok)) } }
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
@@ -94,6 +96,9 @@ class IntifaceLink(
         if (ws !== socket) return
         ws = null
         if (!wanted) return
+        // Reset only after a stable link: a server that accepts and closes at once must not get a 1 s loop.
+        if (upSince > 0 && android.os.SystemClock.elapsedRealtime() - upSince > 30_000) retries = 0
+        upSince = 0
         val delay = (1000L shl retries.coerceAtMost(5)).coerceAtMost(30_000)
         retries++
         setState(false, ctx.getString(R.string.st_retry, why, delay / 1000))

@@ -40,49 +40,99 @@ Patterns are not part of the protocol: a controller plays a waveform by sending 
 ### Smooth playback
 
 Android's shortest legacy advertising interval is 100 ms, and the toy scans only part of the time.
-With one advertising set, each frame is on air once or twice and the toy misses some of them, so patterns stutter.
-APxxPlug runs 3 advertising sets with the same data, sends a new frame every 80 ms (adjustable from 30 to 200 ms), and reads the wanted level at the moment a frame goes out.
-A steady level is repeated for 2 s and then the radio goes quiet until the level changes. The toy keeps its last level.
+With one advertising set, each frame is on air once or twice and the toy misses some of them, so patterns skip.
+APxxPlug runs 3 advertising sets with the same data, sends a new frame every 80 ms, and reads the wanted level at the moment a frame goes out.
+
+The toy accepts any frame whose counter differs from the last one it took, older counters included (tested on AP81: only an exact repeat is ignored).
+So two different frames must never be on air at the same time, or the toy flips between them.
+Sets cannot be updated at once, so every frame goes in three steps: pause all sets, write the new frame, resume them.
+A resumed set sends its first packet at once, so each frame gets one packet per set right away.
+80 ms is tuned to the 100 ms interval: at 100 ms and above, late repeats of the old frame mix in; well below 80 ms the switch steps (about 25 ms) eat the airtime.
+
+After a level change, new frames keep going for 2 s, then no new frames are made until the level changes.
+The sets keep sending the last frame the whole time, so a toy that missed it, or comes back into range, still gets it. The toy keeps its last level.
 
 ## Remote rooms: encrypted MQTT
 
-The owner's phone and the controllers meet in a room on a public MQTT 3.1.1 broker, over a secure WebSocket (subprotocol `mqtt`), QoS 0.
-Default brokers: `wss://broker.hivemq.com:8884/mqtt`, then `wss://broker.emqx.io:8084/mqtt`.
+The owner's phone and the controllers meet in a room on public MQTT 3.1.1 brokers, over a secure WebSocket (subprotocol `mqtt`), QoS 0.
+Default brokers: `wss://broker.hivemq.com:8884/mqtt` and `wss://broker.emqx.io:8084/mqtt`.
+The owner is in the room on every broker of its list at the same time; a controller uses one broker, tries it twice, then moves to the next.
 
 ### Link
 
 ```
-https://apxxplug.github.io/#r=<room>&k=<key>&b=<broker>
+https://apxxplug.github.io/#r=<room>&k=<key>&b=<broker>&d=1
+https://apxxplug.github.io/#r=<room>&c=<check>            (password room)
 ```
 
-- `r`: room id, 16 characters of base64url (12 random bytes).
+- `r`: room id, 16 characters of base64url: the first 12 bytes of SHA-256 of the owner's public key (see Signatures).
 - `k`: room key, 43 characters of base64url (32 random bytes). Missing when the room has a password.
-- `b`: broker URL, only when it is not the default one.
+- `b`: the owner's own broker. Missing when the owner uses the default brokers.
+- `d=1`: with `b`, the owner is on the default brokers too. Controllers try `b` first, then the defaults.
+- `c`: key check of a password room, 8 characters: base64url of the first 6 bytes of SHA-256(`"apxxplug-check\n"` + key).
+  A controller compares it with the key from the typed password, so a wrong password shows at once.
+  It allows offline guessing, but so does any message from the room; PBKDF2 slows both, and the app requires 8 characters.
 
 With a password, the key is `PBKDF2-HMAC-SHA256(password, salt = "apxxplug:" + room, 150000 iterations, 32 bytes)`.
+The web page accepts only `wss://` in `b` (an https page cannot open `ws://`); the app accepts both.
 
 ### Topics
 
-| Topic | Retained | Sender | Content |
-|---|---|---|---|
-| `apxxplug/v1/<room>/i` | yes | owner | info: `title`, `desc`, `cap` (power limit), `presets` (list of patterns) |
-| `apxxplug/v1/<room>/s` | yes | owner | state: `level`, `out`, `speed`, `source`, `pattern`, `controllers`, `online`, `now` |
-| `apxxplug/v1/<room>/c` | no | controllers | commands |
-| `apxxplug/v1/pub/<room>` | yes | owner | public list entry, plain JSON (see below) |
+| Topic | Sender | Content |
+|---|---|---|
+| `apxxplug/v1/<room>/i` | owner, signed | info: `title`, `desc`, `cap` (power limit), `presets` (list of patterns) |
+| `apxxplug/v1/<room>/s` | owner, signed | state: `level`, `out`, `speed`, `source`, `pattern`, `paused`, `controllers`, `online`, `now`, and with a limit `slots` and `in` |
+| `apxxplug/v1/<room>/c` | controllers, signed | commands |
+| `apxxplug/v1/pub/<room>` | owner, signed | public list entry, plain JSON (see below) |
+| `apxxplug/v1/ask` | list viewers | empty message: listed owners answer with their entry |
+
+Nothing is retained: the broker keeps no data about a room, and a room exists only while its owner is online.
+A controller sends `hello` with `want: true` until it has heard from the owner; the owner answers with `i` and `s`.
+With no owner there is no answer, and the controller waits. On connect the owner sends `i` and `s` once for controllers already waiting,
+and clears anything retained on its room topics.
+The owner sends `s` only while at least one controller is in: on every change (at most about 6 per second) and every 10 s as a heartbeat.
+A controller that hears no valid `s` for 25 s shows the owner as offline and, with more than one broker, moves to the next broker.
 
 Every payload on the room topics is `iv (12 bytes) | AES-256-GCM ciphertext and tag`, with the topic string as additional authenticated data.
 A message copied to another topic does not decrypt.
 
-The owner's MQTT last will sets the state to `{"online": false}`.
+When the owner stops sharing, it sends `{"online": false}`: controllers in the room wait. There is no MQTT last will: a crashed owner
+is noticed by silence. A controller drops an `s` whose `now` is not newer than the last one, or more than 10 minutes from its own clock:
+that is a replay of an old message. So the controller's clock must be within 10 minutes of the owner's.
+The owner's `now` never goes back, even when its clock is set back.
+
+`paused: true`: the owner pressed STOP. Every command is ignored until the owner resumes.
+`slots` is the most controllers at once, `in` the ids that are inside. A controller that is not in `in` while `in` is full waits.
+
+### Signatures
+
+The key alone does not prove who wrote a message: everyone with the link has it, and anyone can write any topic.
+So the owner signs info, state and the list entry with ECDSA P-256 / SHA-256. Each room has its own key pair: a new link is a new identity.
+Controllers sign their commands the same way, with a key pair made for each join.
+
+```json
+{"d": "<data as JSON text>", "pk": "<public key, raw 65 bytes, base64url>", "sig": "<raw r||s, 64 bytes, base64url>"}
+```
+
+The signature covers `<topic> + "\n" + d`. A reader checks that the first 12 bytes of SHA-256(`pk`) are the room id, then the signature.
+For a command, the first 12 bytes of SHA-256(`pk`) are the controller id: nobody else can send in that controller's name,
+so nobody can kick it out with a fake `bye` or block it with a high `seq`. A new key per join also means a controller cannot be
+recognized across rooms.
+On `i`, `s` and `c` this object is what gets encrypted.
+
+Readers ignore anything that does not decrypt or does not verify. Answers to `want` go out at most once a second.
+Someone with the room key can still make up new controller ids; a limit on controllers (`slots`) can be filled that way.
 
 ### Commands
 
-Every command carries `id` (controller id), `seq` (increasing per controller) and `ts` (milliseconds, owner's clock: controllers correct their clock with the `now` field of the state).
-The owner drops commands that are older than 60 s or not newer than the last `seq` of that controller.
+Every command carries `seq` (increasing per controller) and `ts` (milliseconds, owner's clock: controllers correct their clock with the `now` field of the state).
+The controller id comes from the signature. The owner drops commands that are older than 60 s or not newer than the last `seq` of that controller.
+`want` is answered before the time check, so a controller with a wrong clock still gets `now`.
 
 | `type` | Fields | Effect |
 |---|---|---|
-| `hello` | | keep-alive, every 5 s. A controller that is silent for 20 s is gone. |
+| `hello` | `want` | keep-alive, every 5 s. A controller that is silent for 15 s is gone. `want: true`: send `i` and `s`. |
+| `bye` | | the controller left; its place is free at once |
 | `level` | `level` 0..100 | main power |
 | `speed` | `speed` 0.1..10 | pattern tempo |
 | `pattern` | `pattern`, `restart` | play a pattern; `restart: false` keeps its phase (live tweaks) |
@@ -102,21 +152,22 @@ When the last controller is gone while remote control is active, the owner's app
 
 ### Public list
 
-An owner who opts in publishes a retained plain JSON entry:
+An owner who opts in sends an entry, signed as above (not encrypted), when a viewer asks on `apxxplug/v1/ask` and every 60 s. The signed data:
 
 ```json
-{"title": "…", "desc": "…", "ts": 1765000000000, "k": "<key, only without a password>"}
+{"title": "…", "desc": "…", "ts": 1765000000000, "k": "<key, only without a password>", "c": "<key check, only with a password>"}
 ```
 
-It is republished every 60 s; viewers hide entries older than 5 minutes. An empty retained payload removes the entry.
-Anyone can write to these topics, so viewers validate the room id and key format and show the text as plain text.
+An owner that never was on the list sends nothing on its list topic, not even an empty message, so its room id stays unknown.
+
+The list lives on the default brokers. Viewers hide entries older than 5 minutes; an empty payload removes the entry. Viewers check the signature and the key format and show the text as plain text.
 
 ## Intiface
 
 APxxPlug connects to Intiface Central's Device Websocket Server (default `ws://127.0.0.1:54817`) and sends the handshake
 
 ```json
-{"identifier": "AP81", "address": "<random 12 hex digits, fixed per install>", "version": 0}
+{"identifier": "APxxPlug", "address": "<random 12 hex digits, fixed per install>", "version": 0}
 ```
 
 Intiface's device configuration maps that identifier to the `omobo` protocol, so Intiface sends binary frames `a1 04 04 01 <level 0..100> ff 55`.

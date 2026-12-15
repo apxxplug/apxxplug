@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="need_bt">Bez uprawnień Bluetooth apka nie może sterować zabawką.</string>
     <string name="not_link">To nie jest link APxxPlug. Skopiuj cały link od właściciela.</string>
     <string name="need_password">Ta zabawka jest chroniona hasłem: najpierw wpisz hasło.</string>
     <string name="tab_own">Moja zabawka</string>
@@ -19,6 +18,7 @@
     <string name="hint_title">Tytuł, np. czyja to zabawka</string>
     <string name="hint_desc">Opis dla sterujących (opcjonalnie)</string>
     <string name="hint_password">Hasło (opcjonalnie)</string>
+    <string name="password_short">Hasło musi mieć co najmniej %d znaków.</string>
     <string name="share_start">Zacznij udostępniać</string>
     <string name="share_stop">Zakończ udostępnianie</string>
     <string name="link_label">Link do sterowania</string>
@@ -32,7 +32,18 @@
     <string name="access">Dostęp</string>
     <string name="password_help">Bez hasła wystarczy sam link. Z hasłem link nie zawiera klucza i trzeba podać hasło. Hasło działa od następnego udostępnienia lub nowego linku.</string>
     <string name="list_public">Pokaż na liście publicznej</string>
-    <string name="list_public_help">Każdy, kto otworzy listę w apce lub na stronie, zobaczy tytuł i opis i będzie mógł sterować w ramach limitu mocy.</string>
+    <string name="list_public_help">Każdy, kto otworzy listę w apce lub na stronie, zobaczy tytuł i opis i będzie mógł sterować w ramach limitu mocy. Z hasłem zabawka też jest na liście, ale do sterowania trzeba znać hasło.</string>
+    <string name="unlist_title">Zrobić nowy link?</string>
+    <string name="unlist_msg">Zabawki nie ma już na liście publicznej, ale ktoś mógł zapisać link z listy i dalej sterować. Nowy link go odetnie. Zaufanym osobom trzeba będzie wysłać nowy link.</string>
+    <string name="keep_link">Zostaw link</string>
+    <string name="limit_label">Osób naraz</string>
+    <string name="limit_none">bez limitu</string>
+    <string name="limit_help">Gdy pokój jest pełny, inni czekają, aż ktoś wyjdzie.</string>
+    <string name="lock_label">Oddaj kontrolę</string>
+    <string name="lock_help">Gdy ktoś jest w twoim pokoju albo steruje Intiface, sterowanie na tym telefonie się blokuje. STOP działa zawsze.</string>
+    <string name="also_defaults">Ogłaszaj się również na domyślnych</string>
+    <string name="also_defaults_help">Sterujący dotrą do zabawki nawet wtedy, gdy twój broker nie działa. Lista publiczna jest zawsze na domyślnych.</string>
+    <string name="search_hint">Szukaj w nazwach i opisach</string>
     <string name="not_sharing">Nie udostępniasz.</string>
     <string name="sharing_n">Udostępniasz · podłączonych osób: %d</string>
     <string name="peer_title">Steruj cudzą zabawką</string>
@@ -47,14 +58,12 @@
     <string name="list_n">Dostępne teraz: %d</string>
     <string name="control">Steruj</string>
     <string name="control_pw">Steruj (wymaga hasła)</string>
-    <string name="intiface_help">Sterowanie z gier, filmów i innych aplikacji zgodnych z buttplug.io. W Intiface Central włącz Device Websocket Server, potem w Devices dodaj Websocket Device: protokół omobo, nazwa AP81.</string>
+    <string name="intiface_help">Sterowanie z gier, filmów i innych aplikacji zgodnych z buttplug.io. W Intiface Central włącz Device Websocket Server, potem w Devices dodaj Websocket Device: protokół omobo, adres APxxPlug.</string>
     <string name="intiface_connect">Połącz z Intiface</string>
     <string name="intiface_disconnect">Rozłącz Intiface</string>
     <string name="calibration">Kalibracja zabawki</string>
     <string name="floor">Próg startu</string>
     <string name="floor_help">Poniżej tej mocy zabawka tylko buczy. Moc 1% w apce zamienia się na tę wartość, 100% zostaje 100%.</string>
-    <string name="frame">Odstęp ramek radia</string>
-    <string name="frame_help">Mniej = płynniej. Jeśli zabawka gubi zmiany, zwiększ.</string>
     <string name="range_title">Zasięg nadawania</string>
     <string name="range_help">Domyślnie pełny, dla najlepszego zasięgu do zabawki w ciele. Zmniejsz przed wyjściem z domu, żeby reagowała tylko zabawka przy telefonie, a nie czyjaś obok. Zabawki broadcast nie mają parowania, więc zasięg to jedyna ochrona.</string>
     <string name="internet_adv">Połączenie przez internet (zaawansowane)</string>
@@ -97,6 +106,13 @@
     <string name="channel_control">Sterowanie</string>
     <string name="notify_level">Wibracja %1$d%% (%2$s)</string>
     <string name="notify_idle">Gotowe</string>
+    <string name="notify_stop">Zatrzymaj</string>
+    <string name="resume">Wznów</string>
+    <string name="notify_paused">Zatrzymane. Nic nie ruszy, dopóki nie wznowisz.</string>
+    <string name="paused_help">Zatrzymane: nikt nie steruje, dopóki nie naciśniesz Wznów.</string>
+    <string name="locked_help">Kontrola oddana. Tutaj działa tylko STOP.</string>
+    <string name="st_paused">właściciel zatrzymał zabawkę</string>
+    <string name="st_full">pokój pełny, czekam na wolne miejsce</string>
     <string name="notify_quit">Zatrzymaj i wyjdź</string>
     <string name="st_off">wyłączone</string>
     <string name="st_key">przygotowanie klucza…</string>
@@ -123,6 +139,19 @@
     <string name="radio_no_adv">Telefon nie obsługuje nadawania BLE</string>
     <string name="radio_error">Nadawanie: %s</string>
     <string name="radio_rejected">Nadawanie odrzucone (status %d)</string>
+    <string name="st_no_answer">broker nie odpowiada</string>
+    <string name="st_owner_elsewhere">właściciel milczy, próbuję następnego brokera</string>
+    <string name="warn_perm">Brak uprawnienia Bluetooth: apka nie może sterować zabawką.</string>
+    <string name="warn_bt_off">Bluetooth jest wyłączony: zabawka nic nie dostaje.</string>
+    <string name="warn_net">Brak internetu: sterowanie zdalne nie działa, dopóki nie wróci.</string>
+    <string name="warn_battery">Oszczędzanie baterii jest włączone: telefon może odciąć apkę przy zgaszonym ekranie.</string>
+    <string name="warn_background">Działanie w tle jest ograniczone dla tej apki: telefon będzie ją odcinał.</string>
+    <string name="warn_notify">Powiadomienia są wyłączone: brak przycisku STOP w powiadomieniu.</string>
+    <string name="fix_grant">Nadaj</string>
+    <string name="fix_bt">Włącz</string>
+    <string name="fix_battery">Wyłącz</string>
+    <string name="fix_settings">Ustawienia</string>
+    <string name="list_custom_only">Ustawiony jest tylko twój broker: lista publiczna w apce i na stronie korzysta z domyślnych brokerów, więc nikt cię tam nie zobaczy. Włącz „Ogłaszaj się również na domyślnych” w Ustawieniach.</string>
     <string-array name="modes">
         <item>Suwaki</item>
         <item>Pionowe</item>

@@ -2,12 +2,14 @@ package io.github.apxxplug
 
 import io.github.apxxplug.intiface.parseOmobo
 import io.github.apxxplug.remote.Mqtt
+import io.github.apxxplug.remote.Envelope as E
 import io.github.apxxplug.remote.RemoteClient
 import io.github.apxxplug.remote.RemoteLink
 import io.github.apxxplug.toy.*
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -79,6 +81,13 @@ class ProtocolTest {
     }
 
     @Test
+    fun patternJsonRejectsNaN() { // a remote controller must not be able to crash the owner's app
+        val p = PatternSpec.fromJson(org.json.JSONObject("""{"period":"NaN","low":"NaN","high":"Infinity","duty":"NaN","depth":"NaN","jitter":"NaN","envelopePeriod":"NaN"}"""))
+        for (t in listOf(0.0, 0.37, 5.0, 1234.5)) assertTrue(p.at(t).isFinite())
+        assertEquals(2.0, p.period, 0.0)
+    }
+
+    @Test
     fun mqttCodec() {
         val pub = Mqtt.publish("apxxplug/v1/x/c", byteArrayOf(1, 2, 3), retain = true)
         assertEquals(0x31, pub[0].toInt() and 0xFF)
@@ -87,7 +96,7 @@ class ProtocolTest {
         val big = ByteArray(300) { it.toByte() } // two-byte remaining length
         assertArrayEquals(big, Mqtt.parsePublish(Mqtt.publish("t", big, false))!!.payload)
         assertEquals(0, Mqtt.connackCode(byteArrayOf(0x20, 2, 0, 0)))
-        assertEquals(1, Mqtt.type(Mqtt.connect("id", 30, "w", byteArrayOf(9), true)))
+        assertEquals(1, Mqtt.type(Mqtt.connect("id", 30)))
     }
 
     @Test
@@ -116,23 +125,90 @@ class ProtocolTest {
     @Test
     fun linkAndListing() {
         val r = RemoteLink.newRoom(null)
-        val url = RemoteLink.link("https://x.example/", r, "wss://my.broker/mqtt")
+        val url = RemoteLink.link("https://x.example/", r, "wss://my.broker/mqtt", true)
         val l = RemoteClient.parseLink(url)!!
-        assertEquals(r.id, l.room); assertEquals(r.keyInLink, l.key); assertEquals("wss://my.broker/mqtt", l.broker)
+        assertEquals(r.id, l.room); assertEquals(r.keyInLink, l.key); assertEquals("wss://my.broker/mqtt", l.broker); assertTrue(l.alsoDefaults)
         val pw = RemoteClient.parseLink("#r=${r.id}")!!
         assertNull(pw.key); assertNull(pw.broker)
         assertNull(RemoteClient.parseLink("https://x.example/"))
         assertNull(RemoteClient.parseLink("#r=${r.id}&k=short"))
+        assertNull(RemoteClient.parseLink("#r=${r.id}&b=%zz")) // mangled escape: no crash
+        val pr = RemoteLink.roomFrom(r.id, null, "hunter22")
+        val pl = RemoteClient.parseLink(RemoteLink.link("https://x.example/", pr, null, false))!!
+        assertNull(pl.key); assertEquals(RemoteLink.keyCheck(pr.key), pl.check)
+        assertNotEquals(pl.check, RemoteLink.keyCheck(RemoteLink.deriveKey("hunter23", r.id))) // wrong password shows
         assertArrayEquals(r.key, RemoteLink.roomFrom(l.room, l.key, null).key)
+        assertEquals(listOf("wss://a"), RemoteLink.brokers("wss://a", false))
+        assertEquals(listOf("wss://a") + RemoteLink.DEFAULT_BROKERS, RemoteLink.brokers("wss://a", true))
+        assertEquals(RemoteLink.DEFAULT_BROKERS, RemoteLink.brokers("", true))
 
-        val ok = """{"title":"T","desc":"D","k":"${r.keyInLink}","ts":5}""".toByteArray()
+        val t = RemoteLink.LOBBY + r.id
+        fun signed(j: String) = E.sign(r.owner!!, t, org.json.JSONObject(j)).toString().toByteArray()
+        val ok = signed("""{"title":"T","desc":"D","k":"${r.keyInLink}","ts":5}""")
         val e = RemoteClient.parseListing(r.id, ok)!!
         assertEquals("T", e.title); assertEquals(r.keyInLink, e.key); assertEquals(5L, e.ts)
-        assertNull(RemoteClient.parseListing(r.id, """{"title":"pw"}""".toByteArray())!!.key)
+        assertNull(RemoteClient.parseListing(r.id, signed("""{"title":"pw"}"""))!!.key)
         assertNull(RemoteClient.parseListing(r.id, ByteArray(0))) // removed
-        assertNull(RemoteClient.parseListing(r.id, """{"k":"bad"}""".toByteArray()))
+        assertNull(RemoteClient.parseListing(r.id, signed("""{"k":"bad"}""")))
+        assertNull(RemoteClient.parseListing(r.id, """{"title":"unsigned"}""".toByteArray()))
+        assertNull(RemoteClient.parseListing(RemoteLink.newRoom(null).id, ok)) // someone else's entry under another id
         assertNull(RemoteClient.parseListing("../x", ok))
         assertNull(RemoteClient.parseListing(r.id, "not json".toByteArray()))
+        assertEquals("abcdefgh", RemoteClient.parseListing(r.id, signed("""{"title":"pw","c":"abcdefgh"}"""))!!.check)
+        assertNull(RemoteClient.parseListing(r.id, ("[".repeat(100_000)).toByteArray())) // too deep / too big: ignored, no crash
+        assertNull(RemoteLink.open(r, t, RemoteLink.seal(r, t, org.json.JSONObject().put("x", 1)).also { it[20] = 0 }))
+    }
+
+    @Test
+    fun signatures() {
+        val o = E.newOwner()
+        val msg = E.sign(o, "a/s", org.json.JSONObject().put("level", 7))
+        assertEquals(7, E.open(o.roomId, "a/s", msg)!!.getInt("level"))
+        assertNull(E.open(o.roomId, "a/i", msg)) // moved to another topic
+        assertNull(E.open(E.newOwner().roomId, "a/s", msg)) // key does not match the room
+        val forged = org.json.JSONObject(msg.toString()).put("d", """{"level":100}""")
+        assertNull(E.open(o.roomId, "a/s", forged))
+        val back = E.load(o.save())!!
+        assertEquals(o.roomId, back.roomId)
+        assertEquals(7, E.open(o.roomId, "a/s", E.sign(back, "a/s", org.json.JSONObject().put("level", 7)))!!.getInt("level"))
+        assertEquals(16, o.roomId.length)
+        // Controllers: the id comes from the key, so nobody can sign as someone else.
+        val (id, data) = E.verify("a/c", E.sign(o, "a/c", org.json.JSONObject().put("type", "bye")))!!
+        assertEquals(o.roomId, id); assertEquals("bye", data.getString("type"))
+        val other = E.sign(E.newOwner(), "a/c", org.json.JSONObject().put("type", "bye"))
+        assertNotEquals(o.roomId, E.verify("a/c", other)!!.first)
+        assertNull(E.verify("a/c", org.json.JSONObject(other.toString()).put("pk", msg.getString("pk")))) // borrowed key, own signature
+        val d = "{\"a\":".repeat(200_000) // validly signed, but nested deep enough to overflow a recursive parser
+        val sig = java.security.Signature.getInstance("SHA256withECDSA").apply { initSign(o.private); update("a/s\n$d".toByteArray()) }.sign()
+        val deep = org.json.JSONObject().put("d", d).put("pk", msg.getString("pk"))
+            .put("sig", java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(E.derToRaw(sig)))
+        assertNull(E.verify("a/s", deep))
+        repeat(200) { n -> // r or s with a leading zero byte or the top bit set: both conversions keep the value
+            val raw = ByteArray(64).also { java.util.Random(n.toLong()).nextBytes(it) }
+            if (n % 3 == 0) raw[0] = 0; if (n % 5 == 0) raw[32] = 0
+            assertArrayEquals(raw, E.derToRaw(E.rawToDer(raw)))
+        }
+    }
+
+    @Test
+    fun generatedName() {
+        val id = RemoteLink.newRoom(null).id
+        assertEquals(RemoteLink.nameFor(id), RemoteLink.nameFor(id))
+        assertTrue(Regex("""[A-Z][a-z]+ [A-Z][a-z]+ \d\d""").matches(RemoteLink.nameFor(id)))
+    }
+
+    @Test
+    fun mqttReader() {
+        val a = Mqtt.publish("t", "one".toByteArray(), false)
+        val b = Mqtt.publish("t", ByteArray(300), true) // two-byte length
+        val r = Mqtt.Reader()
+        val both = a + b
+        assertEquals(0, r.feed(both.copyOfRange(0, 1)).size)
+        val first = r.feed(both.copyOfRange(1, a.size + 2))
+        assertEquals(1, first.size); assertArrayEquals(a, first[0])
+        val rest = r.feed(both.copyOfRange(a.size + 2, both.size))
+        assertEquals(1, rest.size); assertArrayEquals(b, rest[0])
+        assertEquals(2, Mqtt.Reader().feed(both).size)
     }
 
     /** Every language has every string, and the name arrays line up with the enums they label. */

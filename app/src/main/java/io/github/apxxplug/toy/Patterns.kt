@@ -73,16 +73,19 @@ data class PatternSpec(
         fun fromJson(j: JSONObject) = PatternSpec(
             name = j.optString("name", "Custom").take(40),
             shape = enumOr(j.optString("shape"), Shape.CONSTANT),
-            period = j.optDouble("period", 2.0).coerceIn(0.1, 120.0),
-            low = j.optDouble("low", 0.0).coerceIn(0.0, 1.0),
-            high = j.optDouble("high", 1.0).coerceIn(0.0, 1.0),
-            duty = j.optDouble("duty", 0.5).coerceIn(0.02, 0.98),
+            period = j.num("period", 2.0).coerceIn(0.1, 120.0),
+            low = j.num("low", 0.0).coerceIn(0.0, 1.0),
+            high = j.num("high", 1.0).coerceIn(0.0, 1.0),
+            duty = j.num("duty", 0.5).coerceIn(0.02, 0.98),
             steps = j.optInt("steps", 4).coerceIn(1, 20),
             envelope = enumOr(j.optString("envelope"), Envelope.NONE),
-            envelopePeriod = j.optDouble("envelopePeriod", 30.0).coerceIn(1.0, 600.0),
-            depth = j.optDouble("depth", 0.5).coerceIn(0.0, 1.0),
-            jitter = j.optDouble("jitter", 0.0).coerceIn(0.0, 1.0),
+            envelopePeriod = j.num("envelopePeriod", 30.0).coerceIn(1.0, 600.0),
+            depth = j.num("depth", 0.5).coerceIn(0.0, 1.0),
+            jitter = j.num("jitter", 0.0).coerceIn(0.0, 1.0),
         )
+
+        /** org.json turns "NaN" into NaN, which passes coerceIn and later crashes roundToInt. */
+        private fun JSONObject.num(key: String, default: Double) = optDouble(key, default).let { if (it.isFinite()) it else default }
 
         private inline fun <reified E : Enum<E>> enumOr(name: String, default: E): E =
             enumValues<E>().firstOrNull { it.name == name } ?: default

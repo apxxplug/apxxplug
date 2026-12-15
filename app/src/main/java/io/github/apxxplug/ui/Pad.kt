@@ -15,7 +15,8 @@ import kotlin.math.min
 /**
  * Touch control: horizontal slider (H), vertical slider (V) or 2D pad (XY, x = tempo, y = power).
  * The whole area is the hitbox and the ball jumps to the finger. The power axis can sink on its own
- * after release (Lovense-style ball): [fallPerSec] = 0 keeps it where it was left.
+ * after release (Lovense-style ball): the service does the sinking, so it goes on with the screen off;
+ * with [sinks] set the ball just follows the level it gets through [show].
  */
 @SuppressLint("ViewConstructor")
 class Pad(context: Context, private val mode: Int, private val label: (Float, Float) -> String) : View(context) {
@@ -24,18 +25,13 @@ class Pad(context: Context, private val mode: Int, private val label: (Float, Fl
     var vx = 0f; private set
     var vy = 0f; private set
     var onChange: ((Float, Float) -> Unit)? = null
-    /** Sink speed of the power axis after release, 0 = the ball stays. Turning it on sinks a resting ball at once. */
-    var fallPerSec = 0f
-        set(v) {
-            val turnedOn = v > 0 && field == 0f
-            field = v
-            if (v == 0f) falling = false else if (turnedOn) startFall()
-        }
+    var onPress: (() -> Unit)? = null
+    var onRelease: (() -> Unit)? = null
+    /** The power axis sinks after release (driven from outside): follow [show] at once instead of a quiet pause. */
+    var sinks = false
 
     private var held = false
-    private var falling = false
     private var quietUntil = 0L
-    private var lastFrame = 0L
     private val d = resources.displayMetrics.density
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2B2630.toInt() }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x55EC407A }
@@ -47,9 +43,9 @@ class Pad(context: Context, private val mode: Int, private val label: (Float, Fl
 
     private val power get() = if (mode == H) vx else vy
 
-    /** Value from outside (service or remote state). Ignored while the finger or the fall drives it. */
+    /** Value from outside (service or remote state). Ignored while the finger drives it. */
     fun show(nx: Float, ny: Float) {
-        if (held || falling || SystemClock.uptimeMillis() < quietUntil) return
+        if (held || SystemClock.uptimeMillis() < quietUntil) return
         if (nx == vx && ny == vy) return
         vx = nx; vy = ny
         contentDescription = label(vx, vy)
@@ -62,20 +58,15 @@ class Pad(context: Context, private val mode: Int, private val label: (Float, Fl
         else -> 28 * d
     }
 
-    /** STOP: the ball must not keep sinking and re-send levels after it. */
-    fun cancelFall() {
-        falling = false
-        quietUntil = 0
-    }
-
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!isEnabled && !held) return false // locked: let the page scroll, but finish a touch already going
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { parent.requestDisallowInterceptTouchEvent(true); held = true; falling = false }
+            MotionEvent.ACTION_DOWN -> { parent.requestDisallowInterceptTouchEvent(true); held = true; onPress?.invoke() }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 held = false
-                quietUntil = SystemClock.uptimeMillis() + 700 // remote state lags behind the finger
-                if (fallPerSec > 0) startFall()
+                if (!sinks) quietUntil = SystemClock.uptimeMillis() + 700 // remote state lags behind the finger
+                onRelease?.invoke()
                 if (e.actionMasked == MotionEvent.ACTION_UP) performClick()
                 invalidate()
                 return true
@@ -99,29 +90,6 @@ class Pad(context: Context, private val mode: Int, private val label: (Float, Fl
         invalidate()
     }
 
-    private fun startFall() {
-        if (held || falling || power <= 0f || !isShown) return
-        falling = true
-        lastFrame = SystemClock.uptimeMillis()
-        postOnAnimation(fall)
-    }
-
-    private val fall = object : Runnable {
-        override fun run() {
-            if (!falling) return
-            val now = SystemClock.uptimeMillis()
-            val p = (power - fallPerSec * (now - lastFrame) / 1000f).coerceAtLeast(0f)
-            lastFrame = now
-            if (mode == H) set(p, vy, false) else set(vx, p, false)
-            if (p > 0) postOnAnimation(this) else { falling = false; quietUntil = now + 700 }
-        }
-    }
-
-    override fun onDetachedFromWindow() {
-        falling = false
-        super.onDetachedFromWindow()
-    }
-
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat(); val r = radius()
         val corner = if (mode == XY) 22 * d else min(w, h) / 2
@@ -136,7 +104,7 @@ class Pad(context: Context, private val mode: Int, private val label: (Float, Fl
             H -> c.drawRect(0f, 0f, cx, h, fill)
             else -> c.drawRect(0f, cy, w, h, fill)
         }
-        if (held || falling) c.drawCircle(cx, cy, r * 1.6f, halo)
+        if (held) c.drawCircle(cx, cy, r * 1.6f, halo)
         c.restore()
         val t = label(vx, vy)
         // Label sits on the side away from the ball, so the finger and the ball never hide it.

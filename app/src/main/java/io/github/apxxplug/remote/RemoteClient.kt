@@ -18,15 +18,17 @@ import org.json.JSONObject
 
 /**
  * The controller side, the same thing the web page does: join someone's room and drive their toy,
- * or only browse the public list (apxxplug/v1/pub/<room>, plain JSON, retained, published by hosts that opted in).
+ * or only browse the public list (apxxplug/v1/pub/<room>, plain JSON signed by the owner, sent by owners that opted in).
  */
 class RemoteClient(private val ctx: Context, private val main: Handler, private val changed: () -> Unit) {
-    class Listing(val room: String, val key: String?, val title: String, val desc: String, val ts: Long)
-    class Link(val room: String, val key: String?, val broker: String?)
+    /** [check] = key check of a password room (see RemoteLink.keyCheck). */
+    class Listing(val room: String, val key: String?, val title: String, val desc: String, val ts: Long, val check: String? = null)
+    class Link(val room: String, val key: String?, val broker: String?, val alsoDefaults: Boolean = false, val check: String? = null)
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(10, TimeUnit.SECONDS) // a dead network fails the socket, so reconnect and stop-on-loss run
         .build()
 
     var status = ctx.getString(R.string.st_off); private set
@@ -46,9 +48,25 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
     private var brokerIndex = 0
     private var retries = 0
     private var ws: WebSocket? = null
-    private val me = "a" + RemoteLink.randomId(6)
+    private var reader = Mqtt.Reader()
+    /** Something valid came from the owner on this connection. */
+    private var heard = false
+    /** Owner's time of the newest state: an older one is a replay. */
+    private var lastNow = 0L
+    private var upSince = 0L
+    /** New key for every join: commands are signed with it and our id is its hash, unlinkable across rooms. */
+    private var signer = Envelope.newOwner()
+    private var me = signer.roomId
     private var seq = 0L
     private var clockOffset = 0L
+    /** No CONNACK in time: try again. */
+    private val noAck = Runnable { ws?.let { failed(it, ctx.getString(R.string.st_no_answer)) } }
+    /** Owner silent: it shows offline; with more brokers it may be on another one, so move on. */
+    private val silence = Runnable {
+        state = state?.put("online", false)
+        if (brokers.size > 1) ws?.let { retries = 0; brokerIndex++; failed(it, ctx.getString(R.string.st_owner_elsewhere)) }
+        else changed()
+    }
     private val pending = LinkedHashMap<String, JSONObject>() // latest command per type
     private var lastSend = 0L
     private var beats = 0
@@ -57,7 +75,8 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
     private val flush = Runnable { val all = pending.values.toList(); pending.clear(); all.forEach(::send) }
     private val keepAlive = object : Runnable {
         override fun run() {
-            if (room != null) send(JSONObject().put("type", "hello")) // host drops controllers silent for 20 s
+            // Host drops controllers silent for 15 s. want: nothing from the owner yet, ask for info and state.
+            if (room != null) send(JSONObject().put("type", "hello").put("want", !heard))
             if (++beats % 4 == 0) ws?.send(Mqtt.PINGREQ.toByteString())
             main.postDelayed(this, 5000)
         }
@@ -66,7 +85,7 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
     fun browse() = start(null, RemoteLink.DEFAULT_BROKERS)
 
     /** PBKDF2 for a password room takes a moment: done off the main thread. */
-    fun join(roomId: String, key: String?, password: String?, broker: String?) {
+    fun join(roomId: String, key: String?, password: String?, broker: String?, alsoDefaults: Boolean = false, check: String? = null) {
         stop()
         wanted = true
         joining = true
@@ -77,7 +96,9 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
             main.post {
                 if (gen != joins) return@post
                 if (r == null) { wanted = false; joining = false; set(false, ctx.getString(R.string.st_bad_link)); return@post }
-                start(r, broker?.let { listOf(it) } ?: RemoteLink.DEFAULT_BROKERS)
+                // Wrong password: stay on the room view (joining) so the error shows there, with Disconnect to go back.
+                if (check != null && RemoteLink.keyCheck(r.key) != check) { wanted = false; set(false, ctx.getString(R.string.st_bad_key)); return@post }
+                start(r, if (broker == null) RemoteLink.DEFAULT_BROKERS else listOf(broker) + (if (alsoDefaults) RemoteLink.DEFAULT_BROKERS else emptyList()))
             }
         }.start()
     }
@@ -88,6 +109,8 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
         joining = r != null
         brokers = list
         brokerIndex = 0; retries = 0
+        heard = false; lastNow = 0
+        signer = Envelope.newOwner(); me = signer.roomId; seq = 0
         wanted = true
         open()
     }
@@ -96,6 +119,8 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
         joins++
         wanted = false
         main.removeCallbacks(reconnect); main.removeCallbacks(keepAlive); main.removeCallbacks(flush)
+        main.removeCallbacks(noAck); main.removeCallbacks(silence)
+        if (room != null) send(JSONObject().put("type", "bye")) // host drops us at once instead of after 15-25 s
         ws?.let { it.send(Mqtt.DISCONNECT.toByteString()); it.close(1000, null) }
         ws = null
         room = null; joining = false; info = null; state = null; presets = emptyList(); pending.clear()
@@ -112,9 +137,9 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
         val r = room ?: return
         val socket = ws ?: return
         if (!connected) return
-        cmd.put("id", me).put("seq", ++seq).put("ts", System.currentTimeMillis() + clockOffset)
+        cmd.put("seq", ++seq).put("ts", System.currentTimeMillis() + clockOffset)
         val t = RemoteLink.topic(r, "c")
-        socket.send(Mqtt.publish(t, RemoteLink.seal(r, t, cmd), false).toByteString())
+        socket.send(Mqtt.publish(t, RemoteLink.seal(r, t, Envelope.sign(signer, t, cmd)), false).toByteString())
         lastSend = SystemClock.elapsedRealtime()
     }
 
@@ -126,6 +151,16 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
         if (wait <= 0) flush.run() else main.postDelayed(flush, wait)
     }
 
+    /** The owner paused everything with STOP, or the room is full and we are not in: controls are off. */
+    val paused get() = state?.optBoolean("paused") == true
+    val full: Boolean get() {
+        val st = state ?: return false
+        val slots = st.optInt("slots", 0)
+        val inside = st.optJSONArray("in") ?: return false
+        return slots > 0 && (0 until inside.length()).none { inside.optString(it) == me } && inside.length() >= slots
+    }
+    val canControl get() = connected && room != null && state?.optBoolean("online", true) != false && !paused && !full
+
     fun stopToy() {
         pending.clear(); main.removeCallbacks(flush)
         send(JSONObject().put("type", "stop"))
@@ -136,6 +171,8 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
         if (room == null) return ctx.getString(R.string.st_public_n, publicRooms().size)
         val st = state ?: return status
         if (!st.optBoolean("online", true)) return ctx.getString(R.string.st_owner_offline)
+        if (paused) return ctx.getString(R.string.st_paused)
+        if (full) return ctx.getString(R.string.st_full)
         val who = when (st.optString("source")) {
             "local" -> ctx.getString(R.string.who_owner)
             "intiface" -> "Intiface"
@@ -149,7 +186,9 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
     private fun open() {
         if (!wanted) return
         brokerUrl = brokers[brokerIndex % brokers.size]
+        reader = Mqtt.Reader()
         set(false, ctx.getString(R.string.st_connecting, RemoteLink.hostOf(brokerUrl)))
+        main.removeCallbacks(noAck); main.postDelayed(noAck, RemoteLink.CONNECT_TIMEOUT_MS)
         val request = try {
             Request.Builder().url(brokerUrl).header("Sec-WebSocket-Protocol", "mqtt").build()
         } catch (e: IllegalArgumentException) {
@@ -157,12 +196,12 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
         }
         ws = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send(Mqtt.connect(me + RemoteLink.randomId(3), 30, null, null, false).toByteString())
+                webSocket.send(Mqtt.connect(RemoteLink.randomId(12), 30).toByteString())
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                 val frame = bytes.toByteArray()
-                main.post { if (ws === webSocket) onFrame(webSocket, frame) }
+                main.post { if (ws === webSocket) reader.feed(frame).forEach { onFrame(webSocket, it) } }
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -183,13 +222,17 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
         val r = room
         when (Mqtt.type(frame)) {
             2 -> {
+                main.removeCallbacks(noAck)
                 if (Mqtt.connackCode(frame) != 0) return failed(socket, ctx.getString(R.string.st_rejected, Mqtt.connackCode(frame)))
-                if (r == null) socket.send(Mqtt.subscribe(1, RemoteLink.LOBBY + "+").toByteString())
-                else {
-                    socket.send(Mqtt.subscribe(2, RemoteLink.topic(r, "i")).toByteString())
-                    socket.send(Mqtt.subscribe(3, RemoteLink.topic(r, "s")).toByteString())
+                if (r == null) {
+                    socket.send(Mqtt.subscribe(1, RemoteLink.LOBBY + "+").toByteString())
+                    socket.send(Mqtt.publish(RemoteLink.ASK, ByteArray(0), false).toByteString()) // listed owners answer
+                } else {
+                    socket.send(Mqtt.subscribe(2, RemoteLink.topic(r, "i"), RemoteLink.topic(r, "s")).toByteString())
+                    heard = false // ask the owner again: maybe a new broker, maybe a new owner session
+                    main.removeCallbacks(silence); main.postDelayed(silence, SILENCE_MS)
                 }
-                retries = 0
+                upSince = SystemClock.elapsedRealtime()
                 set(true, ctx.getString(if (r == null) R.string.st_listing else R.string.st_waiting_owner))
                 main.removeCallbacks(keepAlive); keepAlive.run()
             }
@@ -198,23 +241,32 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
                 if (p.topic.startsWith(RemoteLink.LOBBY)) {
                     val id = p.topic.removePrefix(RemoteLink.LOBBY)
                     val l = parseListing(id, p.payload)
-                    if (l == null) listings.remove(id) else listings[id] = l
+                    if (l != null && (id in listings || listings.size < MAX_LISTINGS)) listings[id] = l
+                    else if (p.payload.isEmpty()) listings.remove(id) // junk does not remove an entry
                     return changed()
                 }
                 if (r == null) return
-                val data = RemoteLink.open(r, p.topic, p.payload)
+                // Anyone can write here: garbage, a fake or a replay is skipped, it never kicks us out.
+                if (p.payload.size > MAX_OWNER_MESSAGE) return
+                val data = RemoteLink.openSigned(r, p.topic, p.payload) ?: return
                 when {
-                    data == null -> if (p.topic.endsWith("/i")) set(true, ctx.getString(R.string.st_bad_key))
                     p.topic == RemoteLink.topic(r, "i") -> {
                         info = data
                         val a = data.optJSONArray("presets")
                         presets = if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(PatternSpec::fromJson) }
                     }
                     p.topic == RemoteLink.topic(r, "s") -> {
+                        val now = data.optLong("now")
+                        // Older than the last one, or far from our clock: a replay of an old message.
+                        // So a controller's clock must be within 10 minutes of the owner's (phones sync it anyway).
+                        if (now <= lastNow || kotlin.math.abs(now - System.currentTimeMillis()) > MAX_CLOCK_GAP_MS) return
+                        lastNow = now
                         state = data
-                        if (data.has("now")) clockOffset = data.optLong("now") - System.currentTimeMillis()
+                        clockOffset = now - System.currentTimeMillis()
+                        main.removeCallbacks(silence); main.postDelayed(silence, SILENCE_MS)
                     }
                 }
+                heard = true
                 changed()
             }
         }
@@ -222,10 +274,13 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
 
     private fun failed(socket: WebSocket?, why: String) {
         if (socket != null && ws !== socket) return
+        socket?.close(1000, null)
         ws = null
-        main.removeCallbacks(keepAlive)
+        main.removeCallbacks(keepAlive); main.removeCallbacks(noAck); main.removeCallbacks(silence)
         if (!wanted) return
-        brokerIndex++
+        if (upSince > 0 && SystemClock.elapsedRealtime() - upSince > RemoteLink.STABLE_MS) retries = 0 // a broker that drops us at once keeps backing off
+        upSince = 0
+        if (retries % 2 == 1) brokerIndex++ // a blip: try the same broker once more before the next one
         val delay = (1000L shl retries.coerceAtMost(5)).coerceAtMost(30_000)
         retries++
         set(false, ctx.getString(R.string.st_retry, why, delay / 1000))
@@ -241,28 +296,37 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
     companion object {
         private val ROOM_ID = Regex("[A-Za-z0-9_-]{16}")
         private val KEY = Regex("[A-Za-z0-9_-]{43}")
+        private val CHECK = Regex("[A-Za-z0-9_-]{8}")
+        /** Owner sends state every 10 s while we are in: 25 s of nothing and it is gone. */
+        const val SILENCE_MS = 25_000L
+        const val MAX_CLOCK_GAP_MS = 600_000L
+        const val MAX_OWNER_MESSAGE = 262_144
+        const val MAX_LISTINGS = 300
 
         /** Accepts the full page link or just its "#r=..&k=.." part. */
         fun parseLink(text: String): Link? {
             val frag = text.trim().substringAfter('#', "")
-            val m = frag.split('&').mapNotNull { kv ->
-                val i = kv.indexOf('=')
-                if (i <= 0) null else kv.substring(0, i) to URLDecoder.decode(kv.substring(i + 1), "UTF-8")
-            }.toMap()
+            val m = try {
+                frag.split('&').mapNotNull { kv ->
+                    val i = kv.indexOf('=')
+                    if (i <= 0) null else kv.substring(0, i) to URLDecoder.decode(kv.substring(i + 1), "UTF-8")
+                }.toMap()
+            } catch (e: IllegalArgumentException) { return null } // a stray % from a mangled link
             val r = m["r"]?.takeIf { ROOM_ID.matches(it) } ?: return null
             val k = m["k"]
             if (k != null && !KEY.matches(k)) return null
-            return Link(r, k, m["b"]?.takeIf { it.startsWith("wss://") || it.startsWith("ws://") })
+            return Link(r, k, m["b"]?.takeIf { it.startsWith("wss://") || it.startsWith("ws://") }, m["d"] == "1", m["c"]?.takeIf { CHECK.matches(it) })
         }
 
-        /** Public list entries come from anyone on the broker: validate everything. Empty payload = removed. */
+        /** Public list entries come from anyone on the broker: owner signature checked, all fields validated. Empty = removed. */
         fun parseListing(roomId: String, payload: ByteArray): Listing? {
-            if (!ROOM_ID.matches(roomId) || payload.isEmpty()) return null
+            if (!ROOM_ID.matches(roomId) || payload.isEmpty() || payload.size > 4096) return null
             return try {
-                val j = JSONObject(String(payload, Charsets.UTF_8))
+                val j = Envelope.open(roomId, RemoteLink.LOBBY + roomId, JSONObject(String(payload, Charsets.UTF_8))) ?: return null
                 val k = if (j.has("k")) j.getString("k").takeIf { KEY.matches(it) } ?: return null else null
-                Listing(roomId, k, j.optString("title").take(80), j.optString("desc").take(300), j.optLong("ts"))
-            } catch (e: Exception) {
+                Listing(roomId, k, j.optString("title").take(80), j.optString("desc").take(300), j.optLong("ts"),
+                    j.optString("c").takeIf { CHECK.matches(it) })
+            } catch (e: Throwable) { // Throwable: deeply nested JSON overflows the stack
                 null
             }
         }

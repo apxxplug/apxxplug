@@ -7,6 +7,7 @@ import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertisingSet
 import android.bluetooth.le.AdvertisingSetCallback
 import android.bluetooth.le.AdvertisingSetParameters
+import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -19,10 +20,10 @@ import io.github.apxxplug.R
 /**
  * Radio side. AP81 only listens (it never advertises back), so this is transmit-only.
  *
- * Smoothness: Android's minimum legacy advertising interval is 100 ms, so one set puts each frame
- * on air only 1-2 times and the toy, which scans only part of the time, misses frames and jumps.
- * We run several sets carrying the same frame (their events drift apart), and send a new frame
- * every [frameMs], sampling the wanted level at send time so no value goes stale in a queue.
+ * Android's minimum legacy advertising interval is 100 ms, so each frame goes on air only 1-2 times
+ * and the toy, which scans only part of the time, may skip one; [SETS] parallel sets cut that.
+ * Skipping is fine, going back is not (see [transmit]). We send a new frame every [FRAME_MS], sampling the wanted level at send time so no
+ * value goes stale in a queue.
  * Everything runs on the main thread.
  */
 @SuppressLint("MissingPermission") // service starts only after activity got the Bluetooth permissions
@@ -32,6 +33,8 @@ class ToyRadio(
     /** Level 0..100 the toy should have right now; polled when a frame goes out. */
     private val wanted: () -> Int,
     private val changed: () -> Unit,
+    /** Bluetooth went off while the toy may have been running. */
+    private val btOff: () -> Unit = {},
 ) {
     private val adapter = appContext.getSystemService(BluetoothManager::class.java)?.adapter
 
@@ -39,8 +42,9 @@ class ToyRadio(
     var advertising = false; private set
     /** Measured gap between the last two frames, for the debug line. */
     var lastGapMs = 0L; private set
-    /** Gap between frames. Vendor app uses ~100 ms. Calibration knob. */
-    var frameMs = 80L
+    /** Since when a "0" frame is fully on air, 0 = not yet (or a level went out after it). */
+    var zeroOnAirSince = 0L; private set
+    val bluetoothOn get() = adapter?.isEnabled == true
     /** One of AdvertisingSetParameters.TX_POWER_*. Lower it to shrink range. Restarts the sets. */
     var txPower = AdvertisingSetParameters.TX_POWER_HIGH
         set(v) {
@@ -50,7 +54,11 @@ class ToyRadio(
         }
 
     private val sets = arrayOfNulls<AdvertisingSet>(SETS)
-    private val callbacks = Array(SETS) { SetCallback(it) }
+    /** Bumped when all sets are dropped; callbacks of an older generation are ignored. */
+    private var gen = 0
+    private var callbacks = Array(SETS) { SetCallback(it, gen) }
+    private val starting = BooleanArray(SETS)
+    private var lastStartAt = 0L
     private var pendingCallbacks = 0
     private var busySince = 0L
     private var lastSent = 0L
@@ -84,26 +92,27 @@ class ToyRadio(
             Log.w(TAG, "advertising callbacks timed out, restarting sets")
             stopSets()
         }
-        val wait = lastSent + frameMs - now
+        val wait = lastSent + FRAME_MS - now
         if (wait > 0) return schedule(wait)
 
         val level = wanted().coerceIn(0, 100)
         val cmd = oneShot
         // Keep re-sending a steady level for a while (toy may have missed it), then go quiet until it changes.
         val steady = level == lastLevel && cmd == null
-        if (steady && now - lastChangeAt > HOLD_MS) return schedule(frameMs)
+        // Quiet only while some set is on air; with none, keep going so transmit() retries starting them.
+        if (steady && now - lastChangeAt > HOLD_MS && sets.any { it != null }) return schedule(FRAME_MS)
         if (!steady) lastChangeAt = now
         oneShot = null
 
         counter = (counter + 1) and 0xFF
         val payload = if (cmd != null) Protocol.payload(Protocol.BROADCAST, counter, cmd)
         else Protocol.vibrate(level, counter = counter)
-        if (cmd == null) lastLevel = level
+        if (cmd == null) { lastLevel = level; if (level != 0) zeroOnAirSince = 0 }
         lastGapMs = if (lastSent == 0L) 0 else now - lastSent
         lastSent = now
         if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "tx gap=${lastGapMs}ms ${cmd?.let { "cmd=0x%02X".format(it) } ?: "level=$level"}")
         transmit(AdvertiseData.Builder().addManufacturerData(Protocol.COMPANY_ID, payload).build(), now)
-        schedule(frameMs)
+        schedule(FRAME_MS)
     }
 
     private fun schedule(delay: Long) {
@@ -111,19 +120,61 @@ class ToyRadio(
         main.postDelayed(pumpRunnable, delay)
     }
 
+    /**
+     * The toy takes any counter that differs from the last one, older ones too, so two different frames
+     * must never be on air at once. Sets update one by one, so each frame goes in three steps:
+     * pause every set, write the frame, resume. A resumed set sends its first packet at once, so every
+     * frame gets one packet per set right away instead of waiting up to a full interval.
+     * Each step starts when the previous step's callbacks are back.
+     */
     private fun transmit(data: AdvertiseData, now: Long) {
         val advertiser = adapter?.bluetoothLeAdvertiser ?: return fail(appContext.getString(R.string.radio_no_adv))
         busySince = now
         pendingCallbacks = 0
-        for (i in 0 until SETS) {
-            val s = sets[i]
-            try {
-                if (s != null) s.setAdvertisingData(data)
-                else advertiser.startAdvertisingSet(params, data, null, null, null, callbacks[i])
-                pendingCallbacks++
-            } catch (e: Exception) {
-                fail(appContext.getString(R.string.radio_error, e.message))
+        frame = data
+        rejected.clear()
+        live = sets.filterNotNull()
+        // Missing sets (first frame, failed or dropped by the stack) start in the write step, with the new frame.
+        // Retried every few seconds only: a phone out of sets would otherwise fail on every frame.
+        missing = if (lastStartAt == 0L || now - lastStartAt > RETRY_MS) (0 until SETS).filter { sets[it] == null && !starting[it] } else emptyList()
+        if (missing.isNotEmpty()) lastStartAt = now
+        this.advertiser = advertiser
+        step = PAUSE
+        next()
+    }
+
+    private var frame: AdvertiseData? = null
+    private var live = emptyList<AdvertisingSet>()
+    private var missing = emptyList<Int>()
+    private val rejected = mutableSetOf<AdvertisingSet>()
+    private var advertiser: BluetoothLeAdvertiser? = null
+    private var step = IDLE
+
+    /** Runs the next step of [transmit]; skips steps with nothing to do. */
+    private fun next() {
+        while (pendingCallbacks == 0 && step != IDLE) {
+            when (step) {
+                PAUSE -> { step = WRITE; live.forEach { s -> call { s.enableAdvertising(false, 0, 0) } } }
+                WRITE -> {
+                    step = RESUME
+                    live.forEach { s -> call { s.setAdvertisingData(frame) } }
+                    missing.forEach { i -> call { advertiser?.startAdvertisingSet(params, frame, null, null, null, callbacks[i]); starting[i] = true } }
+                }
+                RESUME -> { step = IDLE; live.filter { it !in rejected }.forEach { s -> call { s.enableAdvertising(true, 0, 0) } } }
             }
+        }
+        if (step == IDLE && pendingCallbacks == 0 && lastLevel == 0 && zeroOnAirSince == 0L && sets.any { it != null })
+            zeroOnAirSince = SystemClock.elapsedRealtime()
+        if (step == IDLE && pendingCallbacks == 0 && Log.isLoggable(TAG, Log.DEBUG))
+            Log.d(TAG, "frame on ${sets.count { it != null }} sets after ${SystemClock.elapsedRealtime() - busySince}ms")
+    }
+
+    private inline fun call(block: () -> Unit) {
+        try {
+            block()
+            pendingCallbacks++
+        } catch (e: Exception) {
+            fail(appContext.getString(R.string.radio_error, e.message))
         }
     }
 
@@ -135,28 +186,46 @@ class ToyRadio(
         .setTxPowerLevel(txPower) // default HIGH: toy sits inside a body
         .build()
 
-    private inner class SetCallback(val index: Int) : AdvertisingSetCallback() {
+    private inner class SetCallback(val index: Int, val gen: Int) : AdvertisingSetCallback() {
+        private val stale get() = gen != this@ToyRadio.gen
+
         override fun onAdvertisingSetStarted(s: AdvertisingSet?, txPower: Int, status: Int) {
+            if (stale || !running) { // started after we dropped the sets: stop it, or it keeps sending its frame
+                if (s != null) try { adapter?.bluetoothLeAdvertiser?.stopAdvertisingSet(this) } catch (_: Exception) {}
+                return
+            }
+            starting[index] = false
             if (status == ADVERTISE_SUCCESS && s != null) {
                 sets[index] = s
-                if (index == 0) { error = null; advertising = true; changed() }
-            } else if (index == 0) {
-                fail(appContext.getString(R.string.radio_rejected, status)) // extra sets failing is fine, set 0 is not
+                lastLevel = -1 // a set that was missing: make sure the current level goes out again
+                if (!advertising) { error = null; advertising = true; changed() }
+            } else if (sets.all { it == null }) {
+                fail(appContext.getString(R.string.radio_rejected, status)) // extra sets failing is fine, all failing is not
             }
             done()
         }
 
         override fun onAdvertisingDataSet(s: AdvertisingSet?, status: Int) {
-            if (status != ADVERTISE_SUCCESS) Log.w(TAG, "set $index data rejected: $status")
+            if (status != ADVERTISE_SUCCESS) {
+                Log.w(TAG, "set $index data rejected: $status")
+                s?.let { rejected += it } // still holds the old frame: keep it paused
+            }
+            done()
+        }
+
+        override fun onAdvertisingEnabled(s: AdvertisingSet?, enable: Boolean, status: Int) {
+            if (status != ADVERTISE_SUCCESS) Log.w(TAG, "set $index enable=$enable rejected: $status")
             done()
         }
 
         override fun onAdvertisingSetStopped(s: AdvertisingSet?) {
-            if (sets[index] == s) sets[index] = null
+            if (!stale && sets[index] == s) sets[index] = null
         }
 
         private fun done() {
+            if (stale) return
             if (pendingCallbacks > 0) pendingCallbacks--
+            next()
         }
     }
 
@@ -164,10 +233,38 @@ class ToyRadio(
         val advertiser = adapter?.bluetoothLeAdvertiser
         for (i in 0 until SETS) {
             if (sets[i] != null) try { advertiser?.stopAdvertisingSet(callbacks[i]) } catch (_: Exception) {}
-            sets[i] = null
         }
+        dropSets()
+    }
+
+    /** Forget all sets; late callbacks of the old ones are ignored (or stop their set). */
+    private fun dropSets() {
+        sets.fill(null)
+        starting.fill(false)
+        gen++
+        callbacks = Array(SETS) { SetCallback(it, gen) }
         pendingCallbacks = 0
+        lastStartAt = 0
+        step = IDLE
         advertising = false
+    }
+
+    /**
+     * Emergency "0" (Bluetooth going off, app crashing): no time for the three steps. Pause the extra sets,
+     * then write and resume the first one. The stack should run these in order, so the old frame stays off
+     * air; not verified on hardware. Best effort, whatever the stack still sends.
+     */
+    fun sendZeroNow() {
+        val live = sets.filterNotNull()
+        if (live.isEmpty()) return
+        counter = (counter + 1) and 0xFF
+        val zero = AdvertiseData.Builder().addManufacturerData(Protocol.COMPANY_ID, Protocol.vibrate(0, counter = counter)).build()
+        try {
+            live.drop(1).forEach { it.enableAdvertising(false, 0, 0) }
+            live[0].setAdvertisingData(zero)
+            live[0].enableAdvertising(true, 0, 0) // it may be paused mid-frame
+        } catch (_: Exception) {}
+        lastLevel = 0
     }
 
     /** Bluetooth toggled: the stack drops our sets silently, start over when it is back. */
@@ -175,12 +272,17 @@ class ToyRadio(
         override fun onReceive(c: Context, intent: Intent) {
             when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)) {
                 BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> {
-                    sets.fill(null); pendingCallbacks = 0; advertising = false
+                    if (lastLevel != 0) sendZeroNow()
+                    dropSets()
                     fail(appContext.getString(R.string.radio_bt_off))
+                    btOff()
                 }
                 BluetoothAdapter.STATE_ON -> {
                     error = null
-                    lastLevel = -1 // force re-send of current level
+                    // Force re-send of the current level. After Bluetooth went off mid-play the service is paused,
+                    // so this is a "0" (sent for HOLD_MS, then kept on air): it reaches the toy even if the
+                    // emergency "0" at switch-off did not.
+                    lastLevel = -1
                     oneShot = Protocol.CMD_START
                     changed()
                     poke()
@@ -194,7 +296,9 @@ class ToyRadio(
         running = false
         main.removeCallbacks(pumpRunnable)
         try { appContext.unregisterReceiver(stateReceiver) } catch (_: Exception) {}
-        stopSets()
+        // Still running: put "0" on air and give it a moment before the sets go (the toy keeps its last level).
+        if (lastLevel != 0 && sets.any { it != null }) { sendZeroNow(); main.postDelayed({ stopSets() }, 500) }
+        else stopSets()
     }
 
     private fun fail(msg: String) {
@@ -204,8 +308,23 @@ class ToyRadio(
 
     companion object {
         private const val TAG = "ApxxRadio"
-        /** Parallel advertising sets with the same frame. Phones offer 10-16, system needs a few. */
+        /**
+         * Parallel advertising sets with the same frame: more packets on air, so the toy, which scans only
+         * part of the time, misses fewer frames (one set skips visibly on AP81). See [transmit] for how
+         * they stay in step. Phones offer 10-16, system needs a few.
+         */
         const val SETS = 3
+        private const val IDLE = 0
+        private const val PAUSE = 1
+        private const val WRITE = 2
+        private const val RESUME = 3
+        /**
+         * Gap between frames. Tuned on AP81 against Android's fixed 100 ms advertising interval: below the
+         * interval every frame gets exactly the fresh packets of the resume step; 100 ms and up mixes in
+         * late repeats of the old frame, under ~70 ms the switch steps (~25 ms) eat the airtime.
+         */
+        const val FRAME_MS = 80L
         const val HOLD_MS = 2000L
+        const val RETRY_MS = 3000L
     }
 }
