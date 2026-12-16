@@ -32,6 +32,8 @@ import org.json.JSONObject
  *   s = live state (level, output, pattern, paused), signed by the owner; sent on change and every 10 s
  *       while someone is in, so controllers can tell a silent owner is gone
  *   c = commands from controllers, each signed with a key the controller makes for this join
+ *   m = chat, signed by the owner: its own lines and the ones controllers send as "chat" commands, so a
+ *       line reaches every controller whichever broker it is on, and nobody can write in someone's name
  * Nothing is retained: the broker keeps no trace of a room. A controller asks with "hello" + want and
  * the owner answers with i and s; no owner, no answer, the controller waits.
  * Every payload is AES-256-GCM sealed with the room key, topic as associated data, so the broker sees
@@ -71,12 +73,14 @@ class RemoteLink(
     var wanted = false; private set
     var controllers = 0; private set
     var room: Room? = null; private set
+    val chat = Chat()
     /** Accepted controllers, in order of arrival: with a limit, only these may send. */
     val accepted get() = lastSeen.keys.toList()
 
     private var conns = listOf<Conn>()
     private val lastSeq = HashMap<String, Long>()
     private val lastSeen = LinkedHashMap<String, Long>()
+    private val chatAt = HashMap<String, Long>()
     private var lastStateSent = 0L
     /** Our entry is on the public list: only then an empty payload removes it (else it would show our id). */
     private var listed = false
@@ -110,6 +114,7 @@ class RemoteLink(
     }
 
     fun start(room: Room, brokers: List<String>) {
+        if (this.room?.id != room.id) chat.clear() // same room (new broker list): the talk goes on
         stop()
         this.room = room
         wanted = true
@@ -140,6 +145,21 @@ class RemoteLink(
     }
 
     fun publishInfo() = publish("i") { host.info() }
+
+    /** Owner writes as [name]: only with someone in, else nobody would read it. */
+    fun say(name: String, text: String): Boolean {
+        val t = chatText(text)
+        if (t.isEmpty() || !connected || controllers == 0) return false
+        relay("", name, t)
+        return true
+    }
+
+    /** [from] = controller id, "" = the owner. */
+    private fun relay(from: String, name: String, text: String) {
+        chat.add(ChatLine(from, name, text, mine = from.isEmpty()))
+        publish("m") { JSONObject().put("from", from).put("name", name).put("text", text).put("now", now()) }
+        changed()
+    }
 
     /** Settings changed: info (and state) within a second, not on every fader step. */
     fun infoChanged() = infoSoon.ask()
@@ -314,7 +334,15 @@ class RemoteLink(
         if (id !in lastSeen && lastSeen.size >= max) return // room full: wait for a free place
         val isNew = lastSeen.put(id, SystemClock.elapsedRealtime()) == null
         if (isNew) controllersChanged()
-        if (cmd.optString("type") != "hello") host.onCommand(cmd)
+        when (cmd.optString("type")) {
+            "hello" -> {}
+            "chat" -> { // at most 3 lines a second each: the owner sends every line on to all brokers
+                val t = chatText(cmd.optString("text"))
+                val now = SystemClock.elapsedRealtime()
+                if (t.isNotEmpty() && now - (chatAt[id] ?: 0) >= 300) { chatAt[id] = now; relay(id, chatName(cmd.optString("name")), t) }
+            }
+            else -> host.onCommand(cmd)
+        }
     }
 
     private fun controllersChanged() {
@@ -327,6 +355,7 @@ class RemoteLink(
     private fun pruneControllers() {
         val now = SystemClock.elapsedRealtime()
         if (lastSeen.entries.removeAll { now - it.value > CONTROLLER_TIMEOUT_MS }) controllersChanged()
+        chatAt.keys.retainAll(lastSeen.keys)
     }
 
     private fun updateStatus() {
@@ -347,6 +376,7 @@ class RemoteLink(
         /** Without a limit set: fake ids from someone with the key cannot grow the list forever. */
         const val MAX_CONTROLLERS = 50
         const val MAX_COMMAND = 8192
+        const val MAX_CHAT = 500
         const val CONNECT_TIMEOUT_MS = 15_000L
         /** Up this long: the next drop starts the backoff over. */
         const val STABLE_MS = 30_000L
@@ -429,6 +459,13 @@ class RemoteLink(
             else -> listOf(customBroker)
         }
 
+        /** One line of text: no newlines or control characters from anyone. */
+        fun chatText(s: String) = s.replace(Regex("[\\s\\p{Cc}]+"), " ").trim().take(MAX_CHAT)
+        fun chatName(s: String) = chatText(s).take(32).ifEmpty { "?" }
+
+        /** Controller's chat name until it sets its own. */
+        fun randomName() = nameFor(randomId(3))
+
         /** "Swift Otter 42": same room, same name. */
         fun nameFor(roomId: String): String {
             val b = Base64.getUrlDecoder().decode(roomId)
@@ -448,4 +485,16 @@ class RemoteLink(
 
         fun hostOf(url: String) = url.substringAfter("://").substringBefore('/').substringBefore(':')
     }
+}
+
+/** A chat line. [from] = controller id, "" = the owner. */
+class ChatLine(val from: String, val name: String, val text: String, val mine: Boolean)
+
+/** Chat of the current room, in memory only: nothing is kept, it is gone with the app. */
+class Chat {
+    val lines = ArrayDeque<ChatLine>()
+    /** All lines ever added, for unread counts (old lines drop off [lines]). */
+    var total = 0; private set
+    fun add(l: ChatLine) { lines.addLast(l); total++; if (lines.size > 200) lines.removeFirst() }
+    fun clear() = lines.clear()
 }

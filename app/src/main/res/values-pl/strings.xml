@@ -6,6 +6,14 @@
     <string name="tab_share">Udostępnij</string>
     <string name="tab_peer">Cudza</string>
     <string name="tab_settings">Ustawienia</string>
+    <string name="chat">Czat</string>
+    <string name="chat_hint">Napisz wiadomość</string>
+    <string name="chat_wait">Czat ruszy, gdy ktoś dołączy</string>
+    <string name="chat_empty">Na razie cisza. Wiadomości nie są nigdzie zapisywane: znikają po zamknięciu apki.</string>
+    <string name="chat_empty_short">na razie cisza</string>
+    <string name="chat_you">Ty</string>
+    <string name="chat_name">Twoja nazwa w czacie</string>
+    <string name="chat_random">Losowa nazwa</string>
     <string name="radio_on">● Nadaję do zabawki</string>
     <string name="radio_wait">○ Czekam na Bluetooth…</string>
     <string name="controlled_by">Steruje: %s</string>

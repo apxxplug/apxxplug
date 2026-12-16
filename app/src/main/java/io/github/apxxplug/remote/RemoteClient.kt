@@ -41,6 +41,7 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
     var info: JSONObject? = null; private set
     var state: JSONObject? = null; private set
     var presets = listOf<PatternSpec>(); private set
+    val chat = Chat()
     var brokerUrl = ""; private set
     private val listings = HashMap<String, Listing>()
 
@@ -53,6 +54,8 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
     private var heard = false
     /** Owner's time of the newest state: an older one is a replay. */
     private var lastNow = 0L
+    /** The same for chat lines. */
+    private var lastChatNow = 0L
     private var upSince = 0L
     /** New key for every join: commands are signed with it and our id is its hash, unlinkable across rooms. */
     private var signer = Envelope.newOwner()
@@ -109,7 +112,7 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
         joining = r != null
         brokers = list
         brokerIndex = 0; retries = 0
-        heard = false; lastNow = 0
+        heard = false; lastNow = 0; lastChatNow = 0
         signer = Envelope.newOwner(); me = signer.roomId; seq = 0
         wanted = true
         open()
@@ -123,7 +126,7 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
         if (room != null) send(JSONObject().put("type", "bye")) // host drops us at once instead of after 15-25 s
         ws?.let { it.send(Mqtt.DISCONNECT.toByteString()); it.close(1000, null) }
         ws = null
-        room = null; joining = false; info = null; state = null; presets = emptyList(); pending.clear()
+        room = null; joining = false; info = null; state = null; presets = emptyList(); pending.clear(); chat.clear()
         listings.clear()
         set(false, ctx.getString(R.string.st_off))
     }
@@ -160,6 +163,16 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
         return slots > 0 && (0 until inside.length()).none { inside.optString(it) == me } && inside.length() >= slots
     }
     val canControl get() = connected && room != null && state?.optBoolean("online", true) != false && !paused && !full
+
+    /** The owner answered and we are in: also while the toy is stopped, the talk goes on. */
+    val canChat get() = connected && room != null && info != null && state?.optBoolean("online", true) != false && !full
+
+    fun say(name: String, text: String): Boolean {
+        val t = RemoteLink.chatText(text)
+        if (t.isEmpty() || !canChat) return false
+        send(JSONObject().put("type", "chat").put("name", RemoteLink.chatName(name)).put("text", t))
+        return true
+    }
 
     fun stopToy() {
         pending.clear(); main.removeCallbacks(flush)
@@ -228,7 +241,7 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
                     socket.send(Mqtt.subscribe(1, RemoteLink.LOBBY + "+").toByteString())
                     socket.send(Mqtt.publish(RemoteLink.ASK, ByteArray(0), false).toByteString()) // listed owners answer
                 } else {
-                    socket.send(Mqtt.subscribe(2, RemoteLink.topic(r, "i"), RemoteLink.topic(r, "s")).toByteString())
+                    socket.send(Mqtt.subscribe(2, RemoteLink.topic(r, "i"), RemoteLink.topic(r, "s"), RemoteLink.topic(r, "m")).toByteString())
                     heard = false // ask the owner again: maybe a new broker, maybe a new owner session
                     main.removeCallbacks(silence); main.postDelayed(silence, SILENCE_MS)
                 }
@@ -264,6 +277,13 @@ class RemoteClient(private val ctx: Context, private val main: Handler, private 
                         state = data
                         clockOffset = now - System.currentTimeMillis()
                         main.removeCallbacks(silence); main.postDelayed(silence, SILENCE_MS)
+                    }
+                    p.topic == RemoteLink.topic(r, "m") -> {
+                        val now = data.optLong("now")
+                        if (now <= lastChatNow || kotlin.math.abs(now - System.currentTimeMillis()) > MAX_CLOCK_GAP_MS) return // replay
+                        lastChatNow = now
+                        val from = data.optString("from")
+                        chat.add(ChatLine(from, RemoteLink.chatName(data.optString("name")), RemoteLink.chatText(data.optString("text")), mine = from == me))
                     }
                 }
                 heard = true

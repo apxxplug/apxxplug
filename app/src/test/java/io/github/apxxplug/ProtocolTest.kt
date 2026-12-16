@@ -229,4 +229,13 @@ class ProtocolTest {
         assertEquals(Envelope.entries.size, enArrays["envelopes"])
         assertEquals(PatternSpec.PRESETS.size, enArrays["preset_names"])
     }
+
+    @Test
+    fun chatTextIsOneCleanLine() {
+        assertEquals("hi there you", RemoteLink.chatText("  hi\n\tthere\u0000 you "))
+        assertEquals(RemoteLink.MAX_CHAT, RemoteLink.chatText("x".repeat(9999)).length)
+        assertEquals("?", RemoteLink.chatName(" \n "))
+        assertEquals(32, RemoteLink.chatName("n".repeat(99)).length)
+        assertEquals(3, RemoteLink.randomName().split(' ').size)
+    }
 }

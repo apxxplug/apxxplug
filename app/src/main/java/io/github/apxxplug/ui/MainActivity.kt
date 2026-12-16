@@ -39,7 +39,9 @@ import android.widget.Toast
 import io.github.apxxplug.BuildConfig
 import io.github.apxxplug.ControlService
 import io.github.apxxplug.R
+import io.github.apxxplug.remote.Chat
 import io.github.apxxplug.remote.RemoteClient
+import io.github.apxxplug.remote.RemoteLink
 import io.github.apxxplug.toy.Envelope
 import io.github.apxxplug.toy.PatternSpec
 import io.github.apxxplug.toy.Shape
@@ -286,6 +288,7 @@ class MainActivity : Activity() {
         val root = column().apply {
             addView(warningBox)
             addView(pagesBox, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(chatPanel())
             addView(bar)
             setOnApplyWindowInsetsListener { v, insets -> // edge-to-edge since Android 15: keep clear of bars
                 if (Build.VERSION.SDK_INT >= 30) {
@@ -427,6 +430,19 @@ class MainActivity : Activity() {
         val pick = column()
         pick.put(text(getString(R.string.peer_title), 22f, bold = true), 0)
         pick.put(help(getString(R.string.peer_help)))
+        // Name for the chat of the room we join, random until the user sets one.
+        val name = field(getString(R.string.chat_name)).apply { setText(chatName()) }
+        name.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(e: Editable?) { prefs.edit().putString("chatName", e.toString()).apply() }
+            override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
+            override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
+        })
+        pick.put(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(name, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(button("🎲") { name.setText(RemoteLink.randomName()) }.apply { contentDescription = getString(R.string.chat_random) },
+                LinearLayout.LayoutParams(dp(56), WRAP_CONTENT).apply { marginStart = dp(8) })
+        }, 12)
         linkIn = field(getString(R.string.link_label))
         peerPw = field(getString(R.string.hint_peer_password), password = true)
         pick.put(linkIn, 12); pick.put(peerPw)
@@ -558,6 +574,132 @@ class MainActivity : Activity() {
         body.put(header(getString(R.string.about)))
         body.put(help("${getString(R.string.app_name)} ${BuildConfig.VERSION_NAME}"))
         body.put(button(getString(R.string.source_code)) { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(REPO_URL))) })
+    }
+
+    // ---------------------------------------------------------------- chat
+
+    private var chatOpen = false
+    /** Lines seen per chat (owner's room, joined room), for the unread badge. */
+    private val chatSeen = HashMap<Chat, Int>()
+
+    private fun chatName() = prefs.getString("chatName", null)?.takeIf { it.isNotBlank() }
+        ?: RemoteLink.randomName().also { prefs.edit().putString("chatName", it).apply() }
+
+    /**
+     * Bar above the tabs while sharing or in someone's room: last line and unread count, tap to open.
+     * On the Join tab it is the joined room's chat, elsewhere the own room's (when both are on).
+     */
+    private fun chatPanel(): LinearLayout {
+        val title = text(getString(R.string.chat), 15f, INK, bold = true)
+        val last = text("", 14f, MUTE).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        val badge = text("", 12f, INK, bold = true).apply {
+            gravity = Gravity.CENTER; minWidth = dp(22); setPadding(dp(6), dp(1), dp(6), dp(1))
+            background = GradientDrawable().apply { setColor(ACC); cornerRadius = dp(11).toFloat() }
+        }
+        val arrow = text("▴", 15f, MUTE)
+        val head = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(10), dp(16), dp(10))
+            addView(title)
+            addView(last, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(10); marginEnd = dp(8) })
+            addView(badge, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(10) })
+            addView(arrow)
+        }
+        val lines = column().apply { setPadding(dp(12), dp(4), dp(12), dp(8)) }
+        val scroll = ScrollView(this).apply { addView(lines) }
+        val input = field(getString(R.string.chat_hint)).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+            filters = arrayOf(android.text.InputFilter.LengthFilter(RemoteLink.MAX_CHAT))
+        }
+        val send = button("➤", ACC) {}.apply { contentDescription = getString(R.string.send) }
+        val body = column().apply {
+            visibility = View.GONE
+            addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, dp(230)))
+            addView(LinearLayout(this@MainActivity).apply {
+                gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(12), dp(10))
+                addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(send, LinearLayout.LayoutParams(dp(56), WRAP_CONTENT).apply { marginStart = dp(8) })
+            })
+        }
+        val panel = column().apply { setBackgroundColor(CARD); visibility = View.GONE; addView(head); addView(body) }
+        // Thin line between the panel and the page above.
+        panel.background = GradientDrawable().apply { setColor(CARD); setStroke(1, FIELD) }
+
+        /** The joined room's chat on the Join tab, else the own room's: null = no chat now. */
+        fun peerChat(s: ControlService) = s.peer.joining && s.peer.room != null && (tab == 2 || !s.remote.wanted)
+        fun current(s: ControlService): Chat? = when {
+            peerChat(s) -> s.peer.chat
+            s.remote.wanted -> s.remote.chat
+            else -> null
+        }
+        val say = {
+            service?.let { s ->
+                val ok = if (peerChat(s)) s.peer.say(chatName(), input.text.toString())
+                    else s.remote.say(s.shownTitle, input.text.toString())
+                if (ok) input.setText("")
+            }
+            Unit
+        }
+        send.setOnClickListener { say() }
+        input.setOnEditorActionListener { _, _, _ -> say(); true } // keep the keyboard up for the next line
+        head.setOnClickListener {
+            chatOpen = !chatOpen
+            if (!chatOpen) {
+                input.clearFocus()
+                getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(input.windowToken, 0)
+            }
+            scheduleRender()
+        }
+
+        var shown: Chat? = null
+        var shownTotal = -1
+        renderers += { s ->
+            val c = current(s)
+            panel.visibility = if (c == null) View.GONE else View.VISIBLE
+            if (c != null) {
+                body.visibility = if (chatOpen) View.VISIBLE else View.GONE
+                arrow.text = if (chatOpen) "▾" else "▴"
+                if (chatOpen) chatSeen[c] = c.total
+                val unread = c.total - (chatSeen[c] ?: 0)
+                badge.text = "$unread"
+                badge.visibility = if (unread > 0) View.VISIBLE else View.GONE
+                val l = c.lines.lastOrNull()
+                last.text = if (l == null) getString(R.string.chat_empty_short) else "${if (l.mine) getString(R.string.chat_you) else l.name}: ${l.text}"
+                // Owner: only with someone to read it. Controller: only when the owner is there.
+                val why = if (peerChat(s)) { if (s.peer.canChat) null else s.peer.statusText() }
+                    else if (!s.remote.connected || s.remote.controllers == 0) getString(R.string.chat_wait) else null
+                input.isEnabled = why == null; send.isEnabled = why == null
+                send.alpha = if (why == null) 1f else 0.35f
+                input.hint = why ?: getString(R.string.chat_hint)
+                if (c !== shown || c.total != shownTotal) {
+                    shown = c; shownTotal = c.total
+                    lines.removeAllViews()
+                    if (c.lines.isEmpty()) lines.put(help(getString(R.string.chat_empty)).apply { gravity = Gravity.CENTER }, 12)
+                    for (line in c.lines) lines.put(chatBubble(line), 6).apply {
+                        (layoutParams as LinearLayout.LayoutParams).apply { width = WRAP_CONTENT; gravity = if (line.mine) Gravity.END else Gravity.START }
+                    }
+                    scroll.post { scroll.scrollTo(0, lines.height) }
+                }
+            }
+        }
+        return panel
+    }
+
+    private fun chatBubble(l: io.github.apxxplug.remote.ChatLine) = TextView(this).apply {
+        val color = when {
+            l.mine -> INK
+            l.from.isEmpty() -> ACC // the owner
+            else -> NAME_COLORS[Math.floorMod(l.from.hashCode(), NAME_COLORS.size)]
+        }
+        text = if (l.mine) l.text else android.text.SpannableStringBuilder().apply {
+            append(l.name, android.text.style.ForegroundColorSpan(color), 0)
+            setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, length, 0)
+            append("\n").append(l.text)
+        }
+        textSize = 15f; setTextColor(INK); setTextIsSelectable(true)
+        maxWidth = (resources.displayMetrics.widthPixels * 0.8).roundToInt()
+        background = shape(if (l.mine) 0xFF5A2440.toInt() else FIELD)
+        setPadding(dp(12), dp(8), dp(12), dp(8))
     }
 
     // ---------------------------------------------------------------- control panel
@@ -871,5 +1013,7 @@ class MainActivity : Activity() {
         const val RED = 0xFFC62828.toInt()
         const val BLUE = 0xFF64B5F6.toInt()
         const val ORANGE = 0xFFFFA726.toInt()
+        /** Controller names in chat, by id: the same person keeps a color, look-alike names differ. */
+        val NAME_COLORS = intArrayOf(0xFF64B5F6.toInt(), 0xFF81C784.toInt(), 0xFFFFB74D.toInt(), 0xFFBA68C8.toInt(), 0xFF4DD0E1.toInt(), 0xFFFFF176.toInt())
     }
 }

@@ -7,6 +7,14 @@
     <string name="tab_share">Share</string>
     <string name="tab_peer">Join</string>
     <string name="tab_settings">Settings</string>
+    <string name="chat">Chat</string>
+    <string name="chat_hint">Write a message</string>
+    <string name="chat_wait">Chat starts when someone joins</string>
+    <string name="chat_empty">No messages yet. Messages are not saved anywhere: they are gone when you close the app.</string>
+    <string name="chat_empty_short">no messages yet</string>
+    <string name="chat_you">You</string>
+    <string name="chat_name">Your name in the chat</string>
+    <string name="chat_random">Random name</string>
     <string name="radio_on">● Sending to the toy</string>
     <string name="radio_wait">○ Waiting for Bluetooth…</string>
     <string name="controlled_by">Controlled by: %s</string>

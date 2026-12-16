@@ -83,6 +83,7 @@ The web page accepts only `wss://` in `b` (an https page cannot open `ws://`); t
 | `apxxplug/v1/<room>/i` | owner, signed | info: `title`, `desc`, `cap` (power limit), `presets` (list of patterns) |
 | `apxxplug/v1/<room>/s` | owner, signed | state: `level`, `out`, `speed`, `source`, `pattern`, `paused`, `controllers`, `online`, `now`, and with a limit `slots` and `in` |
 | `apxxplug/v1/<room>/c` | controllers, signed | commands |
+| `apxxplug/v1/<room>/m` | owner, signed | chat line: `from` (controller id, empty for the owner), `name`, `text`, `now` |
 | `apxxplug/v1/pub/<room>` | owner, signed | public list entry, plain JSON (see below) |
 | `apxxplug/v1/ask` | list viewers | empty message: listed owners answer with their entry |
 
@@ -101,7 +102,7 @@ is noticed by silence. A controller drops an `s` whose `now` is not newer than t
 that is a replay of an old message. So the controller's clock must be within 10 minutes of the owner's.
 The owner's `now` never goes back, even when its clock is set back.
 
-`paused: true`: the owner pressed STOP. Every command is ignored until the owner resumes.
+`paused: true`: the owner pressed STOP. Every command but `chat` is ignored until the owner resumes.
 `slots` is the most controllers at once, `in` the ids that are inside. A controller that is not in `in` while `in` is full waits.
 
 ### Signatures
@@ -118,7 +119,7 @@ The signature covers `<topic> + "\n" + d`. A reader checks that the first 12 byt
 For a command, the first 12 bytes of SHA-256(`pk`) are the controller id: nobody else can send in that controller's name,
 so nobody can kick it out with a fake `bye` or block it with a high `seq`. A new key per join also means a controller cannot be
 recognized across rooms.
-On `i`, `s` and `c` this object is what gets encrypted.
+On `i`, `s`, `c` and `m` this object is what gets encrypted.
 
 Readers ignore anything that does not decrypt or does not verify. Answers to `want` go out at most once a second.
 Someone with the room key can still make up new controller ids; a limit on controllers (`slots`) can be filled that way.
@@ -137,6 +138,16 @@ The controller id comes from the signature. The owner drops commands that are ol
 | `speed` | `speed` 0.1..10 | pattern tempo |
 | `pattern` | `pattern`, `restart` | play a pattern; `restart: false` keeps its phase (live tweaks) |
 | `stop` | | level 0 |
+| `chat` | `name`, `text` | chat line, sent on to everyone on `m` |
+
+### Chat
+
+A controller sends a line as a `chat` command; the owner sends it on to the room on `m`, signed, with the controller id in `from`.
+So a line reaches controllers on every broker, and nobody can write in someone else's name. The owner writes on `m` directly,
+and only while someone is in. Text is one line, control characters and runs of whitespace become one space, at most 500 characters;
+names at most 32. The owner relays at most one line per 300 ms per controller. A reader drops a line whose `now` is not newer
+than the last line's, or more than 10 minutes from its own clock (a replay). Nothing is stored: each app or page keeps
+the lines in memory only while it is open.
 
 When the last controller is gone while remote control is active, the owner's app stops the toy.
 
