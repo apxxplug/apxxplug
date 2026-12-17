@@ -134,7 +134,7 @@
     <string name="saturation">Nasycenie</string>
     <string name="about">O aplikacji</string>
     <string name="source_code">Kod źródłowy</string>
-    <string name="warn_permission">Brak uprawnienia Bluetooth: aplikacja nie może sterować zabawką.</string>
+    <string name="warn_permission">Brak uprawnienia Bluetooth: własnych zabawek nie da się używać. Sterowanie cudzymi działa.</string>
     <string name="warn_internet">Brak internetu: zdalne sterowanie czeka na połączenie.</string>
     <string name="warn_battery">Optymalizacja baterii jest włączona: telefon może zatrzymać aplikację przy wyłączonym ekranie.</string>
     <string name="warn_background">Działanie w tle jest ograniczone: telefon zatrzyma aplikację.</string>
@@ -143,6 +143,7 @@
     <string name="notify_idle">Gotowe</string>
     <string name="notify_off">Wyłączone. Nic się nie rusza, dopóki nie włączysz.</string>
     <string name="radio_bt_off">Bluetooth jest wyłączony</string>
+    <string name="radio_no_permission">Brak uprawnienia Bluetooth</string>
     <string name="radio_no_adv">Ten telefon nie potrafi nadawać przez Bluetooth LE</string>
     <string name="radio_error">Nadawanie: %s</string>
     <string name="radio_rejected">Nadawanie odrzucone (status %d)</string>

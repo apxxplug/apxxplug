@@ -140,6 +140,9 @@ class ControlService : Service(), RoomHost.Toys {
 
     fun toy(id: String) = toys.firstOrNull { it.id == id }
 
+    /** Back from the permission dialog or the app's settings. */
+    fun permissionsChanged() = radio.recheck()
+
     /** UI and remote state refresh; drivers pace themselves. */
     private val tick = object : Runnable {
         override fun run() {

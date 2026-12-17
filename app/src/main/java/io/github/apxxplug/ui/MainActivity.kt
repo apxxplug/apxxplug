@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
 
     private val scanner = registerForActivityResult(ScanContract()) { r -> r.contents?.let { takeText(it, quiet = false) } }
     private val permissionAsk = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (requiredPermissions().all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) startAndBind()
+        live?.permissionsChanged()
         updateChecks()
     }
 
@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
             s.listener = ::scheduleRender; s.onQuit = ::finish
             service = s
             connected = true
+            s.permissionsChanged() // maybe granted in the app's settings meanwhile
             showTab(tab)
             pendingLink?.let { (l, pw) -> pendingLink = null; join(l, pw) }
             render()
@@ -110,10 +111,12 @@ class MainActivity : ComponentActivity() {
         takeIntent(intent)
     }
 
+    /** Asks once by itself; after that the warning's button asks. Without Bluetooth the rest of the app works, only own toys do not. */
     override fun onStart() {
         super.onStart()
+        startAndBind()
         val missing = permissions().filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isEmpty()) startAndBind() else askPermissions(missing)
+        if (missing.isNotEmpty() && !settings.askedPermission) askPermissions(missing)
     }
 
     override fun onResume() {
@@ -134,12 +137,11 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    /** Android 10-11 advertise with the install-time BLUETOOTH and BLUETOOTH_ADMIN: location is only for scanning, which the app never does. */
     private fun permissions() = buildList {
         if (Build.VERSION.SDK_INT >= 31) {
             add(Manifest.permission.BLUETOOTH_ADVERTISE)
             add(Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
         }
         if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
     }

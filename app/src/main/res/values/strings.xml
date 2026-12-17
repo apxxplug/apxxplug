@@ -138,7 +138,7 @@
     <string name="saturation">Saturation</string>
     <string name="about">About</string>
     <string name="source_code">Source code</string>
-    <string name="warn_permission">Bluetooth permission is missing: the app can\'t control the toy.</string>
+    <string name="warn_permission">No Bluetooth permission: your own toys can\'t be used. Controlling others works.</string>
     <string name="warn_internet">No internet: remote control waits until it is back.</string>
     <string name="warn_battery">Battery optimization is on: the phone may stop the app with the screen off.</string>
     <string name="warn_background">Background use is restricted: the phone will stop the app.</string>
@@ -147,6 +147,7 @@
     <string name="notify_idle">Ready</string>
     <string name="notify_off">Off. Nothing moves until you turn it on.</string>
     <string name="radio_bt_off">Bluetooth is off</string>
+    <string name="radio_no_permission">No Bluetooth permission</string>
     <string name="radio_no_adv">This phone can\'t broadcast over Bluetooth LE</string>
     <string name="radio_error">Broadcast: %s</string>
     <string name="radio_rejected">Broadcast refused (status %d)</string>

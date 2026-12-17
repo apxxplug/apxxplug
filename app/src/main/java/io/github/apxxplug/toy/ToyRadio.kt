@@ -1,5 +1,6 @@
 package io.github.apxxplug.toy
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
@@ -12,6 +13,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
@@ -27,7 +30,7 @@ import kotlin.math.roundToInt
  * value goes stale in a queue.
  * Everything runs on the main thread.
  */
-@SuppressLint("MissingPermission") // service starts only after activity got the Bluetooth permissions
+@SuppressLint("MissingPermission") // nothing is sent before [permitted]
 class ToyRadio(
     private val appContext: Context,
     private val main: Handler,
@@ -41,14 +44,17 @@ class ToyRadio(
 ) {
     private val adapter = appContext.getSystemService(BluetoothManager::class.java)?.adapter
 
+    /** Android 12+ asks the user for Bluetooth; without it the app still controls others, its own toy just gets nothing. */
+    private var permitted = permitted()
+    private var failed: String? = null
     /** Why the toy gets nothing, null when fine. */
-    var error: String? = null; private set
+    val error get() = if (!permitted) appContext.getString(R.string.radio_no_permission) else failed
     private var advertising = false
     /** Sending to the toy right now. */
     val active get() = advertising
     /** Since when a "0" frame is fully on air, 0 = not yet (or a level went out after it). */
     private var zeroOnAirSince = 0L
-    val bluetoothOn get() = adapter?.isEnabled == true
+    val bluetoothOn get() = permitted && adapter?.isEnabled == true
     /** One of AdvertisingSetParameters.TX_POWER_*. Lower it to shrink range. Restarts the sets. */
     var txPower = AdvertisingSetParameters.TX_POWER_HIGH
         set(v) {
@@ -104,13 +110,26 @@ class ToyRadio(
         changed()
     }
 
+    private fun permitted() = Build.VERSION.SDK_INT < 31 ||
+        appContext.checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED
+
+    /** The user may have granted or taken back the Bluetooth permission. */
+    fun recheck() {
+        val p = permitted()
+        if (p == permitted) return
+        permitted = p
+        failed = null
+        changed()
+        poke()
+    }
+
     /** Call when the wanted level may have changed: sends now if the frame gap allows. */
     fun poke() {
         if (running) pump()
     }
 
     private fun pump() {
-        if (!running || adapter?.isEnabled != true) return
+        if (!running || !bluetoothOn) return
         val now = SystemClock.elapsedRealtime()
         if (pendingCallbacks > 0 && now - busySince < 1000) return schedule(10)
         if (pendingCallbacks > 0) { // stack never answered: drop the sets, start fresh
@@ -224,7 +243,7 @@ class ToyRadio(
             if (status == ADVERTISE_SUCCESS && s != null) {
                 sets[index] = s
                 lastLevel = -1 // a set that was missing: make sure the current level goes out again
-                if (!advertising) { error = null; advertising = true; changed() }
+                if (!advertising) { failed = null; advertising = true; changed() }
             } else if (sets.all { it == null }) {
                 fail(appContext.getString(R.string.radio_rejected, status)) // extra sets failing is fine, all failing is not
             }
@@ -304,7 +323,7 @@ class ToyRadio(
                     btOff()
                 }
                 BluetoothAdapter.STATE_ON -> {
-                    error = null
+                    failed = null
                     // Force re-send of the current level: the toy may have missed the emergency "0" at switch-off.
                     lastLevel = -1
                     oneShot = Protocol.CMD_START
@@ -317,7 +336,7 @@ class ToyRadio(
 
     init { // after stateReceiver: it must exist before it is registered
         appContext.registerReceiver(stateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
-        if (adapter?.isEnabled != true) error = appContext.getString(R.string.radio_bt_off)
+        if (adapter?.isEnabled != true) failed = appContext.getString(R.string.radio_bt_off)
     }
 
     /** Service ends: 0 out, everything released. */
@@ -333,7 +352,7 @@ class ToyRadio(
     }
 
     private fun fail(msg: String) {
-        error = msg
+        failed = msg
         changed()
     }
 
