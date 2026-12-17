@@ -26,14 +26,16 @@ import org.json.JSONObject
 /**
  * Remote control over public MQTT brokers, no own server needed. The owner's phone is in the room on
  * every broker of its list at once, so a controller finds it whichever broker it reaches.
+ * Announce brokers (the defaults, when the owner has own servers) only carry the public list entry.
  *
- * Topics apxxplug/v1/<room>/{i,s,c}:
- *   i = info (title, description, presets, cap), signed by the owner
- *   s = live state (level, output, pattern, paused), signed by the owner; sent on change and every 10 s
- *       while someone is in, so controllers can tell a silent owner is gone
+ * Topics apxxplug/v1/<room>/{i,s,c,m}:
+ *   i = info (name, description, presets, toys with their features, now), signed by the owner
+ *   s = live state (per toy: on, source, level, pattern, output), signed by the owner; sent on change and
+ *       every 10 s while someone is in, so controllers can tell a silent owner is gone
  *   c = commands from controllers, each signed with a key the controller makes for this join
  *   m = chat, signed by the owner: its own lines and the ones controllers send as "chat" commands, so a
- *       line reaches every controller whichever broker it is on, and nobody can write in someone's name
+ *       line reaches every controller whichever broker it is on, and nobody can write in someone's name;
+ *       also "joined" / "left" lines (event) when a controller comes or goes
  * Nothing is retained: the broker keeps no trace of a room. A controller asks with "hello" + want and
  * the owner answers with i and s; no owner, no answer, the controller waits.
  * Every payload is AES-256-GCM sealed with the room key, topic as associated data, so the broker sees
@@ -50,8 +52,9 @@ class RemoteLink(
     interface Host {
         fun info(): JSONObject
         fun state(): JSONObject
-        fun onCommand(cmd: JSONObject)
-        /** Public list entry (title, desc), or null when the owner did not opt in. */
+        /** [id] = the controller that signed it. */
+        fun onCommand(id: String, cmd: JSONObject)
+        /** Public list entry (name, desc), or null when the owner did not opt in. */
         fun listing(): JSONObject?
         /** Nobody has been sending for a while while remote was in control. */
         fun onControllersGone()
@@ -68,8 +71,9 @@ class RemoteLink(
         .pingInterval(10, TimeUnit.SECONDS) // a dead network fails the socket, so reconnect and stop-on-loss run
         .build()
 
-    var status = ctx.getString(R.string.st_off); private set
-    val connected get() = conns.any { it.up }
+    var status = ""; private set
+    /** Up on a room broker: controllers can reach us. */
+    val connected get() = conns.any { it.up && it.inRoom }
     var wanted = false; private set
     var controllers = 0; private set
     var room: Room? = null; private set
@@ -78,9 +82,13 @@ class RemoteLink(
     val accepted get() = lastSeen.keys.toList()
 
     private var conns = listOf<Conn>()
+    /** Own servers, put in the list entry so viewers on other brokers join there. */
+    private var brokers = DEFAULT_BROKERS
     private val lastSeq = HashMap<String, Long>()
     private val lastSeen = LinkedHashMap<String, Long>()
     private val chatAt = HashMap<String, Long>()
+    /** Chat name each controller last gave, for its join and leave lines. */
+    private val names = HashMap<String, String>()
     private var lastStateSent = 0L
     /** Our entry is on the public list: only then an empty payload removes it (else it would show our id). */
     private var listed = false
@@ -113,12 +121,14 @@ class RemoteLink(
         fun cancel() { queued = false; main.removeCallbacks(this) }
     }
 
-    fun start(room: Room, brokers: List<String>) {
+    /** In the room on every one of [brokers]; on [announce] only on the public list. */
+    fun start(room: Room, brokers: List<String>, announce: List<String>) {
         if (this.room?.id != room.id) chat.clear() // same room (new broker list): the talk goes on
         stop()
         this.room = room
+        this.brokers = brokers
         wanted = true
-        conns = brokers.ifEmpty { DEFAULT_BROKERS }.distinct().map { Conn(it) }
+        conns = brokers.map { Conn(it, true) } + (announce - brokers.toSet()).map { Conn(it, false) }
         conns.forEach { it.open() }
         main.postDelayed(tick, 10_000)
         updateStatus()
@@ -126,12 +136,13 @@ class RemoteLink(
 
     /** Leave: controllers in the room see "offline" and wait, viewers drop the list entry. Nothing stays behind. */
     fun stop() {
+        if (controllers > 0) host.onControllersGone() // a room restart drops everyone: their output must not keep running
         wanted = false
         main.removeCallbacks(tick); main.removeCallbacks(flushState); answerRoom.cancel(); answerList.cancel(); infoSoon.cancel()
         room?.let { r ->
             val offline = sealed(r, "s", JSONObject().put("online", false).put("now", now()))
             conns.forEach { c ->
-                c.send(Mqtt.publish(topic(r, "s"), offline, false))
+                if (c.inRoom) c.send(Mqtt.publish(topic(r, "s"), offline, false))
                 if (listed) c.send(Mqtt.publish(LOBBY + r.id, ByteArray(0), false))
             }
         }
@@ -140,11 +151,13 @@ class RemoteLink(
         conns = emptyList()
         controllers = 0
         lastSeen.clear()
-        status = ctx.getString(R.string.st_off)
+        names.clear()
+        status = ""
         changed()
     }
 
-    fun publishInfo() = publish("i") { host.info() }
+    /** [now] lets controllers drop a replayed old info, like an old state. */
+    fun publishInfo() = publish("i") { host.info().put("now", now()) }
 
     /** Owner writes as [name]: only with someone in, else nobody would read it. */
     fun say(name: String, text: String): Boolean {
@@ -154,12 +167,16 @@ class RemoteLink(
         return true
     }
 
-    /** [from] = controller id, "" = the owner. */
-    private fun relay(from: String, name: String, text: String) {
-        chat.add(ChatLine(from, name, text, mine = from.isEmpty()))
-        publish("m") { JSONObject().put("from", from).put("name", name).put("text", text).put("now", now()) }
+    /** [from] = controller id, "" = the owner. [event] = join / leave instead of a text. */
+    private fun relay(from: String, name: String, text: String, event: String? = null) {
+        chat.add(ChatLine(from, name, text, mine = from.isEmpty(), event = event))
+        publish("m") {
+            JSONObject().put("from", from).put("name", name).put("now", now()).apply { if (event != null) put("event", event) else put("text", text) }
+        }
         changed()
     }
+
+    private fun left(id: String) = relay(id, names.remove(id) ?: "?", "", ChatLine.LEAVE)
 
     /** Settings changed: info (and state) within a second, not on every fader step. */
     fun infoChanged() = infoSoon.ask()
@@ -173,22 +190,24 @@ class RemoteLink(
         val r = room ?: return
         if (!connected) return
         val blob = sealed(r, kind, data())
-        conns.forEach { it.send(Mqtt.publish(topic(r, kind), blob, false)) }
+        conns.forEach { if (it.inRoom) it.send(Mqtt.publish(topic(r, kind), blob, false)) }
     }
 
     /**
      * Public list entry, plain JSON signed by the owner, sent when a viewer asks and every 60 s. Carries
-     * the room key when there is no password, so anyone on the list can join. Empty payload removes it.
+     * the room key when there is no password, so anyone on the list can join, and the owner's own servers
+     * (b) when it is not on the defaults. Empty payload removes it.
      * A crashed phone sends nothing more: viewers drop entries older than LISTING_MAX_AGE_MS.
      */
     fun publishListing() {
         val r = room ?: return
         val owner = r.owner ?: return
-        if (!connected) return
+        if (conns.none { it.up }) return
         val t = LOBBY + r.id
         val l = host.listing()?.apply {
             put("ts", System.currentTimeMillis())
             if (r.keyInLink != null) put("k", r.keyInLink) else put("c", keyCheck(r.key))
+            if (brokers != DEFAULT_BROKERS) put("b", JSONArray(brokers))
         }
         if (l == null && !listed) return // never listed: say nothing, the id stays unknown
         listed = l != null
@@ -218,8 +237,8 @@ class RemoteLink(
         return seal(r, t, r.owner?.let { Envelope.sign(it, t, data) } ?: data)
     }
 
-    /** One broker connection. Retries the same broker: the owner is on all of them anyway. */
-    private inner class Conn(val url: String) {
+    /** One broker connection. Retries the same broker: the owner is on all of them anyway. [inRoom] = false: list entry only. */
+    private inner class Conn(val url: String, val inRoom: Boolean) {
         var up = false
         private var ws: WebSocket? = null
         private var retries = 0
@@ -240,7 +259,7 @@ class RemoteLink(
             val request = try {
                 Request.Builder().url(url).header("Sec-WebSocket-Protocol", "mqtt").build()
             } catch (e: IllegalArgumentException) {
-                status = ctx.getString(R.string.st_bad_broker); changed(); return
+                status = ctx.getString(R.string.st_bad_server, hostOf(url)); changed(); return
             }
             ws = client.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -274,10 +293,13 @@ class RemoteLink(
                     if (Mqtt.connackCode(frame) != 0) return failed(socket)
                     up = true
                     upSince = SystemClock.elapsedRealtime()
-                    socket.send(Mqtt.subscribe(1, topic(r, "c"), ASK).toByteString())
-                    // Clear anything retained on our room topics (a replay someone parked there). Not the list topic: that would show our id.
-                    for (t in listOf(topic(r, "i"), topic(r, "s"))) socket.send(Mqtt.publish(t, ByteArray(0), true).toByteString())
-                    publishInfo(); publishState(); publishListing() // controllers already waiting see us at once
+                    if (inRoom) {
+                        socket.send(Mqtt.subscribe(1, topic(r, "c"), ASK).toByteString())
+                        // Clear anything retained on our room topics (a replay someone parked there). Not the list topic: that would show our id.
+                        for (t in listOf(topic(r, "i"), topic(r, "s"))) socket.send(Mqtt.publish(t, ByteArray(0), true).toByteString())
+                        publishInfo(); publishState() // controllers already waiting see us at once
+                    } else socket.send(Mqtt.subscribe(1, ASK).toByteString())
+                    publishListing()
                     updateStatus()
                 }
                 3 -> {
@@ -327,13 +349,14 @@ class RemoteLink(
         lastSeq[id] = seq
         if (lastSeq.size > 500) lastSeq.keys.firstOrNull { it !in lastSeen }?.let(lastSeq::remove) // every join is a new id
         if (cmd.optString("type") == "bye") { // controller left: forget it now, not after the timeout
-            if (lastSeen.remove(id) != null) controllersChanged()
+            if (lastSeen.remove(id) != null) { left(id); controllersChanged() }
             return
         }
         val max = host.maxControllers().takeIf { it > 0 } ?: MAX_CONTROLLERS
         if (id !in lastSeen && lastSeen.size >= max) return // room full: wait for a free place
+        if (cmd.has("name")) names[id] = chatName(cmd.optString("name"))
         val isNew = lastSeen.put(id, SystemClock.elapsedRealtime()) == null
-        if (isNew) controllersChanged()
+        if (isNew) { relay(id, names[id] ?: "?", "", ChatLine.JOIN); controllersChanged() }
         when (cmd.optString("type")) {
             "hello" -> {}
             "chat" -> { // at most 3 lines a second each: the owner sends every line on to all brokers
@@ -341,7 +364,7 @@ class RemoteLink(
                 val now = SystemClock.elapsedRealtime()
                 if (t.isNotEmpty() && now - (chatAt[id] ?: 0) >= 300) { chatAt[id] = now; relay(id, chatName(cmd.optString("name")), t) }
             }
-            else -> host.onCommand(cmd)
+            else -> host.onCommand(id, cmd)
         }
     }
 
@@ -354,16 +377,18 @@ class RemoteLink(
 
     private fun pruneControllers() {
         val now = SystemClock.elapsedRealtime()
-        if (lastSeen.entries.removeAll { now - it.value > CONTROLLER_TIMEOUT_MS }) controllersChanged()
+        val gone = lastSeen.filterValues { now - it > CONTROLLER_TIMEOUT_MS }.keys
+        if (gone.isNotEmpty()) { gone.forEach { lastSeen.remove(it); left(it) }; controllersChanged() }
         chatAt.keys.retainAll(lastSeen.keys)
+        names.keys.retainAll(lastSeen.keys)
     }
 
     private fun updateStatus() {
-        val up = conns.filter { it.up }.map { hostOf(it.url) }
+        val room = conns.filter { it.inRoom }
         status = when {
-            up.isNotEmpty() -> ctx.getString(R.string.st_in_room, up.joinToString(", "))
-            conns.isNotEmpty() -> ctx.getString(R.string.st_connecting, conns.joinToString(", ") { hostOf(it.url) })
-            else -> ctx.getString(R.string.st_off)
+            room.any { it.up } -> ""
+            room.isNotEmpty() -> ctx.getString(R.string.st_connecting, room.joinToString(", ") { hostOf(it.url) })
+            else -> ""
         }
         changed()
     }
@@ -439,25 +464,18 @@ class RemoteLink(
         fun openSigned(r: Room, topic: String, blob: ByteArray): JSONObject? =
             open(r, topic, blob)?.let { Envelope.open(r.id, topic, it) }
 
-        /**
-         * Link for controllers. Default brokers need nothing in the link. A custom broker goes in as b,
-         * and d=1 says the owner is on the default brokers too (fallback for controllers).
-         */
-        fun link(pageUrl: String, r: Room, customBroker: String?, alsoDefaults: Boolean): String = buildString {
+        /** Link for controllers. Default brokers need nothing in the link; own servers go in as one b each, in order. */
+        fun link(pageUrl: String, r: Room, brokers: List<String>): String = buildString {
             append(pageUrl).append("#r=").append(r.id)
             if (r.keyInLink != null) append("&k=").append(r.keyInLink) else append("&c=").append(keyCheck(r.key))
-            if (!customBroker.isNullOrEmpty()) {
-                append("&b=").append(java.net.URLEncoder.encode(customBroker, "UTF-8"))
-                if (alsoDefaults) append("&d=1")
-            }
+            for (b in brokers) append("&b=").append(java.net.URLEncoder.encode(b, "UTF-8"))
         }
 
-        /** Owner's broker list: custom only, custom + defaults, or the defaults. */
-        fun brokers(customBroker: String?, alsoDefaults: Boolean): List<String> = when {
-            customBroker.isNullOrEmpty() -> DEFAULT_BROKERS
-            alsoDefaults -> listOf(customBroker) + DEFAULT_BROKERS
-            else -> listOf(customBroker)
-        }
+        /** A server URL the app can use; the same rule as the web page. */
+        fun isBroker(url: String) = BROKER.matches(url)
+        private val BROKER = Regex("wss?://[^\\s#\"<>\\\\]{1,200}")
+        /** Own servers in a link, list entry or the settings. */
+        const val MAX_SERVERS = 8
 
         /** One line of text: no newlines or control characters from anyone. */
         fun chatText(s: String) = s.replace(Regex("[\\s\\p{Cc}]+"), " ").trim().take(MAX_CHAT)
@@ -487,14 +505,23 @@ class RemoteLink(
     }
 }
 
-/** A chat line. [from] = controller id, "" = the owner. */
-class ChatLine(val from: String, val name: String, val text: String, val mine: Boolean)
+/** A chat line. [from] = controller id, "" = the owner. [event] = [JOIN] or [LEAVE]: a system line, no text. */
+class ChatLine(val from: String, val name: String, val text: String, val mine: Boolean, val event: String? = null) {
+    companion object {
+        const val JOIN = "join"
+        const val LEAVE = "leave"
+    }
+}
 
 /** Chat of the current room, in memory only: nothing is kept, it is gone with the app. */
 class Chat {
     val lines = ArrayDeque<ChatLine>()
-    /** All lines ever added, for unread counts (old lines drop off [lines]). */
+    /** Text lines ever added, for unread counts (old lines drop off [lines]); join and leave lines do not count. */
     var total = 0; private set
-    fun add(l: ChatLine) { lines.addLast(l); total++; if (lines.size > 200) lines.removeFirst() }
+    /** [total] when the chat was last open: kept here, so a new screen or rotation keeps the unread count. */
+    var seen = 0
+    fun add(l: ChatLine) { lines.addLast(l); if (l.event == null) total++; if (lines.size > 200) lines.removeFirst() }
     fun clear() = lines.clear()
+    /** Name a controller last wrote under, to show who controls. */
+    fun nameOf(id: String?) = id?.let { i -> lines.lastOrNull { it.from == i && it.name != "?" }?.name }
 }

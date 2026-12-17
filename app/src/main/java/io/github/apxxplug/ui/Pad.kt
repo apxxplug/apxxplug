@@ -1,122 +1,132 @@
 package io.github.apxxplug.ui
 
-import android.annotation.SuppressLint
-import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
-import android.view.MotionEvent
-import android.view.View
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import kotlin.math.min
 
+/** H = horizontal slider, V = vertical slider, XY = 2D pad (x = tempo, y = power). */
+enum class PadMode { H, V, XY }
+
 /**
- * Touch control: horizontal slider (H), vertical slider (V) or 2D pad (XY, x = tempo, y = power).
- * The whole area is the hitbox and the ball jumps to the finger. The power axis can sink on its own
- * after release (Lovense-style ball): the service does the sinking, so it goes on with the screen off;
- * with [sinks] set the ball just follows the level it gets through [show].
+ * Touch control: the whole area is the hitbox and the ball jumps to the finger. Shows [x], [y] from outside
+ * (service or remote state) except while the finger drives it, and for a moment after, since remote state
+ * lags behind the finger. With [sinks] the power axis falls on its own after release (the service does the
+ * falling, so it goes on with the screen off): then the ball follows [x], [y] at once.
  */
-@SuppressLint("ViewConstructor")
-class Pad(context: Context, private val mode: Int, private val label: (Float, Float) -> String) : View(context) {
-    companion object { const val H = 0; const val V = 1; const val XY = 2 }
+@Composable
+fun Pad(
+    mode: PadMode, x: Float, y: Float, label: (Float, Float) -> String, onChange: (Float, Float) -> Unit,
+    modifier: Modifier = Modifier, enabled: Boolean = true, sinks: Boolean = false,
+    onPress: () -> Unit = {}, onRelease: (Float, Float) -> Unit = { _, _ -> },
+) {
+    var held by remember { mutableStateOf(false) }
+    var quietUntil by remember { mutableLongStateOf(0L) }
+    var hx by remember { mutableFloatStateOf(x) }
+    var hy by remember { mutableFloatStateOf(y) }
+    val own = held || SystemClock.uptimeMillis() < quietUntil
+    val vx = if (own) hx else x
+    val vy = if (own) hy else y
+    val text = label(vx, vy)
 
-    var vx = 0f; private set
-    var vy = 0f; private set
-    var onChange: ((Float, Float) -> Unit)? = null
-    var onPress: (() -> Unit)? = null
-    var onRelease: (() -> Unit)? = null
-    /** The power axis sinks after release (driven from outside): follow [show] at once instead of a quiet pause. */
-    var sinks = false
+    val view = LocalView.current
+    val change by rememberUpdatedState(onChange)
+    val press by rememberUpdatedState(onPress)
+    val release by rememberUpdatedState(onRelease)
+    val active by rememberUpdatedState(enabled)
+    val falls by rememberUpdatedState(sinks)
+    val start by rememberUpdatedState(Offset(x, y))
 
-    private var held = false
-    private var quietUntil = 0L
-    private val d = resources.displayMetrics.density
-    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2B2630.toInt() }
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x55EC407A }
-    private val ball = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFEC407A.toInt() }
-    private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x40EC407A }
-    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF3EEF5.toInt(); textSize = 15 * d }
-    private val rect = RectF()
-    private val path = Path()
+    val c = MaterialTheme.colorScheme
+    val track = c.surfaceContainerHighest
+    val accent = if (enabled) c.primary else c.onSurface.copy(alpha = 0.38f)
+    val ink = c.onSurface
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.bodyLarge
 
-    private val power get() = if (mode == H) vx else vy
-
-    /** Value from outside (service or remote state). Ignored while the finger drives it. */
-    fun show(nx: Float, ny: Float) {
-        if (held || SystemClock.uptimeMillis() < quietUntil) return
-        if (nx == vx && ny == vy) return
-        vx = nx; vy = ny
-        contentDescription = label(vx, vy)
-        invalidate()
-    }
-
-    private fun radius() = when (mode) {
-        H -> height / 2f
-        V -> width / 2f
-        else -> 28 * d
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (!isEnabled && !held) return false // locked: let the page scroll, but finish a touch already going
-        when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { parent.requestDisallowInterceptTouchEvent(true); held = true; onPress?.invoke() }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                held = false
-                if (!sinks) quietUntil = SystemClock.uptimeMillis() + 700 // remote state lags behind the finger
-                onRelease?.invoke()
-                if (e.actionMasked == MotionEvent.ACTION_UP) performClick()
-                invalidate()
-                return true
+    Canvas(modifier.semantics { contentDescription = text }.pointerInput(mode) {
+        fun radius(s: IntSize) = when (mode) { PadMode.H -> s.height / 2f; PadMode.V -> s.width / 2f; PadMode.XY -> 28.dp.toPx() }
+        fun move(p: Offset) {
+            val r = radius(size)
+            val nx = ((p.x - r) / (size.width - 2 * r)).coerceIn(0f, 1f)
+            val ny = (1 - (p.y - r) / (size.height - 2 * r)).coerceIn(0f, 1f)
+            val before = ((if (mode == PadMode.H) hx else hy) * 10).toInt()
+            if (mode != PadMode.V) hx = nx
+            if (mode != PadMode.H) hy = ny
+            if (((if (mode == PadMode.H) hx else hy) * 10).toInt() != before) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            change(hx, hy)
+        }
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            if (!active) return@awaitEachGesture // locked: let the page scroll
+            down.consume()
+            hx = start.x; hy = start.y
+            held = true
+            press()
+            move(down.position)
+            while (true) {
+                val e = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                if (!e.pressed) break
+                e.consume()
+                move(e.position)
             }
+            held = false
+            if (!falls) quietUntil = SystemClock.uptimeMillis() + 700
+            release(hx, hy)
         }
-        val r = radius()
-        val nx = ((e.x - r) / (width - 2 * r)).coerceIn(0f, 1f)
-        val ny = (1 - (e.y - r) / (height - 2 * r)).coerceIn(0f, 1f)
-        set(if (mode == V) vx else nx, if (mode == H) vy else ny, haptic = true)
-        return true
-    }
-
-    override fun performClick() = super.performClick()
-
-    private fun set(nx: Float, ny: Float, haptic: Boolean) {
-        val before = (power * 10).toInt()
-        vx = nx; vy = ny
-        if (haptic && (power * 10).toInt() != before) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        contentDescription = label(vx, vy)
-        onChange?.invoke(vx, vy)
-        invalidate()
-    }
-
-    override fun onDraw(c: Canvas) {
-        val w = width.toFloat(); val h = height.toFloat(); val r = radius()
-        val corner = if (mode == XY) 22 * d else min(w, h) / 2
-        rect.set(0f, 0f, w, h); c.drawRoundRect(rect, corner, corner, track)
-        val cx = if (mode == V) w / 2 else r + vx * (w - 2 * r)
-        val cy = if (mode == H) h / 2 else h - r - vy * (h - 2 * r)
-        // Fill and glow stay inside the track shape: no odd caps at 0, no square-clipped glow.
-        path.rewind(); path.addRoundRect(rect, corner, corner, Path.Direction.CW)
-        c.save(); c.clipPath(path)
-        when (mode) {
-            XY -> { c.drawRect(cx - d, 0f, cx + d, h, fill); c.drawRect(0f, cy - d, w, cy + d, fill) } // crosshair
-            H -> c.drawRect(0f, 0f, cx, h, fill)
-            else -> c.drawRect(0f, cy, w, h, fill)
+    }) {
+        val w = size.width; val h = size.height
+        val r = when (mode) { PadMode.H -> h / 2; PadMode.V -> w / 2; PadMode.XY -> 28.dp.toPx() }
+        val corner = CornerRadius(if (mode == PadMode.XY) 24.dp.toPx() else min(w, h) / 2)
+        drawRoundRect(track, cornerRadius = corner)
+        val cx = if (mode == PadMode.V) w / 2 else r + vx * (w - 2 * r)
+        val cy = if (mode == PadMode.H) h / 2 else h - r - vy * (h - 2 * r)
+        // Fill and glow stay inside the track shape.
+        val shape = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, w, h, corner)) }
+        clipPath(shape) {
+            val fill = accent.copy(alpha = 0.3f)
+            val line = 2.dp.toPx()
+            when (mode) {
+                PadMode.XY -> { drawRect(fill, Offset(cx - line / 2, 0f), Size(line, h)); drawRect(fill, Offset(0f, cy - line / 2), Size(w, line)) }
+                PadMode.H -> drawRect(fill, size = Size(cx, h))
+                PadMode.V -> drawRect(fill, Offset(0f, cy), Size(w, h - cy))
+            }
+            if (held) drawCircle(accent.copy(alpha = 0.25f), r * 1.6f, Offset(cx, cy))
         }
-        if (held) c.drawCircle(cx, cy, r * 1.6f, halo)
-        c.restore()
-        val t = label(vx, vy)
         // Label sits on the side away from the ball, so the finger and the ball never hide it.
-        when (mode) {
-            V -> { ink.textAlign = Paint.Align.CENTER; c.drawText(t, w / 2, (if (cy > h / 2) r else h - r) + 5 * d, ink) }
-            H -> {
-                val left = cx > w / 2
-                ink.textAlign = if (left) Paint.Align.LEFT else Paint.Align.RIGHT
-                c.drawText(t, if (left) 20 * d else w - 20 * d, h / 2 + 5 * d, ink)
-            }
-            else -> { ink.textAlign = Paint.Align.LEFT; c.drawText(t, 16 * d, if (cy > h / 2) 28 * d else h - 16 * d, ink) }
+        val t = measurer.measure(text, style.copy(color = ink))
+        val m = 20.dp.toPx()
+        val at = when (mode) {
+            PadMode.V -> Offset((w - t.size.width) / 2, if (cy > h / 2) m else h - m - t.size.height)
+            PadMode.H -> Offset(if (cx > w / 2) m else w - m - t.size.width, (h - t.size.height) / 2)
+            PadMode.XY -> Offset(m, if (cy > h / 2) m else h - m - t.size.height)
         }
-        c.drawCircle(cx, cy, r, ball)
+        drawText(t, topLeft = at)
+        drawCircle(accent, r, Offset(cx, cy))
     }
 }

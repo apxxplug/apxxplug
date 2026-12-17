@@ -54,40 +54,54 @@ The sets keep sending the last frame the whole time, so a toy that missed it, or
 
 ## Remote rooms: encrypted MQTT
 
-The owner's phone and the controllers meet in a room on public MQTT 3.1.1 brokers, over a secure WebSocket (subprotocol `mqtt`), QoS 0.
+The owner's phone and the controllers meet in a room on MQTT 3.1.1 brokers, over a WebSocket (subprotocol `mqtt`), QoS 0, nothing retained.
 Default brokers: `wss://broker.hivemq.com:8884/mqtt` and `wss://broker.emqx.io:8084/mqtt`.
 The owner is in the room on every broker of its list at the same time; a controller uses one broker, tries it twice, then moves to the next.
+The protocol is `v1` (topic prefix `apxxplug/v1/`). Readers ignore fields and types they do not know.
+
+### Brokers
+
+- The owner's **MQTT servers** setting is a list of at most 8 URLs matching `^wss?://[^\s#"<>\\]{1,200}$`. Empty = the default brokers.
+- Own servers **replace** the defaults: the room lives only there, and the app browses the public list there.
+- **Also announce on default servers**: the owner also connects to the default brokers, but only to send its public list entry
+  and answer `ask` there; no room topics. The entry carries `b` (the owner's servers), so viewers on the defaults join through those.
+- A controller joins through the `b` list of the link or the entry, in order, and the default brokers when there is none.
+  An entry without `b` found on own servers is joined through those same servers.
+  The web page (https) can only use `wss://` servers.
 
 ### Link
 
 ```
-https://apxxplug.github.io/#r=<room>&k=<key>&b=<broker>&d=1
-https://apxxplug.github.io/#r=<room>&c=<check>            (password room)
+https://apxxplug.github.io/app#r=<room>&k=<key>&b=<server>&b=<server>
+https://apxxplug.github.io/app#r=<room>&c=<check>                       (password room)
+apxxplug://join#r=<room>&k=<key>                                        (always opens the app)
 ```
 
 - `r`: room id, 16 characters of base64url: the first 12 bytes of SHA-256 of the owner's public key (see Signatures).
 - `k`: room key, 43 characters of base64url (32 random bytes). Missing when the room has a password.
-- `b`: the owner's own broker. Missing when the owner uses the default brokers.
-- `d=1`: with `b`, the owner is on the default brokers too. Controllers try `b` first, then the defaults.
+- `b`: one per own server of the owner, in order, each URL-encoded. Missing when the owner uses the default brokers.
+- Exactly one of `k` and `c`. At most 8 `b`, each must be a valid server (see Brokers): a link with a bad one is rejected
+  as a whole, never joined through the defaults instead.
 - `c`: key check of a password room, 8 characters: base64url of the first 6 bytes of SHA-256(`"apxxplug-check\n"` + key).
   A controller compares it with the key from the typed password, so a wrong password shows at once.
   It allows offline guessing, but so does any message from the room; PBKDF2 slows both, and the app requires 8 characters.
 
 With a password, the key is `PBKDF2-HMAC-SHA256(password, salt = "apxxplug:" + room, 150000 iterations, 32 bytes)`.
-The web page accepts only `wss://` in `b` (an https page cannot open `ws://`); the app accepts both.
+The page part is free: any URL whose fragment parses as a room is a room link, whatever the scheme and host, so own frontends work.
+The app opens `https://apxxplug.github.io/app…` links as verified App Links, `apxxplug://` links, shared text, scanned QR codes and pasted links.
 
 ### Topics
 
 | Topic | Sender | Content |
 |---|---|---|
-| `apxxplug/v1/<room>/i` | owner, signed | info: `title`, `desc`, `cap` (power limit), `presets` (list of patterns) |
-| `apxxplug/v1/<room>/s` | owner, signed | state: `level`, `out`, `speed`, `source`, `pattern`, `paused`, `controllers`, `online`, `now`, and with a limit `slots` and `in` |
+| `apxxplug/v1/<room>/i` | owner, signed | info (see Toys and features) |
+| `apxxplug/v1/<room>/s` | owner, signed | state (see Toys and features) |
 | `apxxplug/v1/<room>/c` | controllers, signed | commands |
-| `apxxplug/v1/<room>/m` | owner, signed | chat line: `from` (controller id, empty for the owner), `name`, `text`, `now` |
+| `apxxplug/v1/<room>/m` | owner, signed | chat line: `from` (controller id, empty for the owner), `name`, `text`, `now`; or a join/leave line: `event` instead of `text` |
 | `apxxplug/v1/pub/<room>` | owner, signed | public list entry, plain JSON (see below) |
 | `apxxplug/v1/ask` | list viewers | empty message: listed owners answer with their entry |
 
-Nothing is retained: the broker keeps no data about a room, and a room exists only while its owner is online.
+The broker keeps no data about a room, and a room exists only while its owner is online.
 A controller sends `hello` with `want: true` until it has heard from the owner; the owner answers with `i` and `s`.
 With no owner there is no answer, and the controller waits. On connect the owner sends `i` and `s` once for controllers already waiting,
 and clears anything retained on its room topics.
@@ -100,10 +114,50 @@ A message copied to another topic does not decrypt.
 When the owner stops sharing, it sends `{"online": false}`: controllers in the room wait. There is no MQTT last will: a crashed owner
 is noticed by silence. A controller drops an `s` whose `now` is not newer than the last one, or more than 10 minutes from its own clock:
 that is a replay of an old message. So the controller's clock must be within 10 minutes of the owner's.
+The same rule holds for `i` and `m`, each with its own last `now` (reset on every join).
+A validly signed `s` dropped only for the 10 minute gap means the controller's clock is off: it says "Check your device clock".
+A controller keeps `want: true` in its `hello` until it has both heard from the owner and has an `i`.
 The owner's `now` never goes back, even when its clock is set back.
 
-`paused: true`: the owner pressed STOP. Every command but `chat` is ignored until the owner resumes.
-`slots` is the most controllers at once, `in` the ids that are inside. A controller that is not in `in` while `in` is full waits.
+### Toys and features
+
+A room carries many toys. Each toy has features named after [Buttplug spec v4](https://buttplug.io) device features
+(`buttplug_core`, `DeviceFeatureOutput` / `DeviceFeatureInput`), in snake_case, so any buttplug device maps 1:1.
+
+- Output types: `vibrate`, `rotate`, `oscillate`, `constrict`, `temperature`, `led`, `position`, `hw_position_with_duration`, `spray`.
+- Input types: `battery`, `rssi`, `button`, `pressure`, `depth`, `position`.
+
+Readers ignore types they do not know. Info `i`:
+
+```json
+{"name": "Lunar Pixel 73", "desc": "", "now": 1765000000000, "presets": [<pattern>, ...],
+ "toys": [{"id": "apxx", "name": "APxx", "kind": "ap81", "cap": 100,
+           "features": [{"i": 0, "out": "vibrate", "steps": 100, "desc": ""}],
+           "inputs": []}]}
+```
+
+Controllers trim what the owner sends before use: `name` to 80 characters, `desc` to 2000, toy names to 80, `kind` to 32,
+at most 32 toys with an `id` of 1 to 64 characters, `cap` to 0..100, and in the state non-finite numbers dropped or replaced,
+`level` to 0..100, `speed` to 0.1..10, `out` to -1..1.
+
+- `name`: the owner's name ("Your name" in the app), also used in chat.
+- `id`: stable, unique in the room. `kind`: free string for icons and labels (`ap81` today).
+- `features[].i`: index used in commands. `steps`: resolution; values travel as floats 0..1 and the owner quantizes.
+  `rotate` takes -1..1 (the sign is the direction, as buttplug's signed rotate value), `hw_position_with_duration` takes a value 0..1 plus `ms`.
+- `cap`: power limit for remote control, 0..100 %, applied by the owner to every output of the toy.
+
+State `s`:
+
+```json
+{"online": true, "now": 1765000000000, "controllers": 2, "slots": 0, "in": ["<id>"],
+ "toys": [{"id": "apxx", "on": true, "source": "remote", "by": "<controller id>",
+           "level": 40, "speed": 1.0, "pattern": <pattern>, "out": [0.32], "inputs": {"battery": 0.8}}]}
+```
+
+- `on: false`: the owner turned the toy off (its STOP). Commands for it are ignored until the owner turns it on.
+- `source`: `local`, `intiface` or `remote`; `by`: the controller id when `remote` (a controller shows "You" for its own id).
+- `out`: output per feature now, 0..1 (after the power limit, before the toy's own calibration).
+- `slots` is the most controllers at once (with a limit), `in` the ids that are inside. A controller that is not in `in` while `in` is full waits.
 
 ### Signatures
 
@@ -129,16 +183,23 @@ Someone with the room key can still make up new controller ids; a limit on contr
 Every command carries `seq` (increasing per controller) and `ts` (milliseconds, owner's clock: controllers correct their clock with the `now` field of the state).
 The controller id comes from the signature. The owner drops commands that are older than 60 s or not newer than the last `seq` of that controller.
 `want` is answered before the time check, so a controller with a wrong clock still gets `now`.
+Toy commands carry `toy` (an id from info); unknown or unshared ids are ignored. The owner applies `cap` and the toy's on/off to all of them.
 
 | `type` | Fields | Effect |
 |---|---|---|
-| `hello` | `want` | keep-alive, every 5 s. A controller that is silent for 15 s is gone. `want: true`: send `i` and `s`. |
+| `hello` | `want`, `name` | keep-alive, every 5 s. `name`: the controller's chat name, for join and leave lines. A controller that is silent for 15 s is gone. `want: true`: send `i` and `s`. |
 | `bye` | | the controller left; its place is free at once |
-| `level` | `level` 0..100 | main power |
-| `speed` | `speed` 0.1..10 | pattern tempo |
-| `pattern` | `pattern`, `restart` | play a pattern; `restart: false` keeps its phase (live tweaks) |
-| `stop` | | level 0 |
+| `level` | `toy`, `level` 0..100 | main power |
+| `speed` | `toy`, `speed` 0.1..10 | pattern tempo |
+| `pattern` | `toy`, `pattern`, `restart` | play a pattern; `restart: false` keeps its phase (live tweaks) |
+| `stop` | `toy` (omit = every toy) | level 0. Not the owner's off. |
+| `out` | `toy`, `values`: `[{"i": 0, "v": 0.5, "ms": 300}]` | direct output per feature, buttplug style; features not named keep theirs. Overrides the pattern until the next `level` or `pattern`, or until another source (the owner, Intiface) takes the toy. `i` is the feature's `i` from info. |
 | `chat` | `name`, `text` | chat line, sent on to everyone on `m` |
+
+The high level path (level × pattern × tempo) is what the app and the page use; `out` gives a controller, or a buttplug client bridged through one,
+full control of every feature. Values outside the feature's range are clamped; unknown indexes and non-numbers are skipped.
+
+When the last controller is gone while remote control is active, or the owner restarts the room (new servers, public list), the owner's app stops the toy.
 
 ### Chat
 
@@ -149,7 +210,10 @@ names at most 32. The owner relays at most one line per 300 ms per controller. A
 than the last line's, or more than 10 minutes from its own clock (a replay). Nothing is stored: each app or page keeps
 the lines in memory only while it is open.
 
-When the last controller is gone while remote control is active, the owner's app stops the toy.
+Join and leave: when the owner accepts a new controller, and when one leaves (`bye` or 15 s of silence), it sends on `m`
+`{"from": "<id>", "name": "<name>", "event": "join" | "leave", "now": …}` with no `text`, and adds the line to its own chat.
+The name is the last one the controller gave in `hello` (`?` if none). Readers show it as a centered muted line
+("X joined" / "X left"), ignore an `event` they do not know, and do not count these lines as unread.
 
 ### Pattern object
 
@@ -166,12 +230,15 @@ When the last controller is gone while remote control is active, the owner's app
 An owner who opts in sends an entry, signed as above (not encrypted), when a viewer asks on `apxxplug/v1/ask` and every 60 s. The signed data:
 
 ```json
-{"title": "…", "desc": "…", "ts": 1765000000000, "k": "<key, only without a password>", "c": "<key check, only with a password>"}
+{"name": "…", "desc": "…", "ts": 1765000000000, "k": "<key, only without a password>", "c": "<key check, only with a password>",
+ "b": ["<own server>", "…"]}
 ```
 
-An owner that never was on the list sends nothing on its list topic, not even an empty message, so its room id stays unknown.
+`b` is there when the owner is not on the default brokers. Viewers drop an entry without exactly one of `k` and `c`,
+or with more than 8 or an invalid `b`, and cut `name` to 80 and `desc` to 300 characters. An owner that never was on the list sends nothing on its list topic,
+not even an empty message, so its room id stays unknown.
 
-The list lives on the default brokers. Viewers hide entries older than 5 minutes; an empty payload removes the entry. Viewers check the signature and the key format and show the text as plain text.
+Viewers hide entries older than 5 minutes; an empty payload removes the entry. Viewers check the signature and the key format and show the text as plain text.
 
 ## Intiface
 

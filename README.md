@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/my-toy.png" width="200" alt="My toy tab with sliders">
+  <img src="docs/screenshots/my-toy.png" width="200" alt="Toy screen with sliders">
   <img src="docs/screenshots/ball.png" width="200" alt="Lovense-style ball control">
   <img src="docs/screenshots/share.png" width="200" alt="Share your toy over the internet">
   <img src="docs/screenshots/web-control.png" width="200" alt="Web controller in a browser">
@@ -53,38 +53,42 @@ precise control styles, custom patterns, [Intiface Central / buttplug.io](https:
 
 ## Features
 
-**Your toy, on your phone**
+**Your toys, on your phone**
 - No account, no login, no tracking. Local control works with no internet at all.
-- Four control styles: two sliders, two tall vertical sliders, a Lovense-style ball and a 2D pad (power up and down, tempo left and right).
-- The ball can stay where you leave it or sink back to zero at a speed you choose (1 to 60 s from 100 %).
+- A list of your toys, each with one switch: on, or off. Off is the STOP: output 0 at once and everyone ignored, you included, until you turn it on. Also in the notification.
+- Four control modes: Horizontal, Vertical, Mixed (tall power slider, tempo below) and Pad (power up and down, tempo left and right).
+- Steady power, or falling power that sinks back to zero at a speed you choose (1 to 60 s from 100 %).
 - The whole control is the touch target, the ball jumps to your finger, and the phone ticks every 10 %.
-- A big STOP button that works as a safeword: it stops the toy and locks out everyone, you included, until you press **Resume**. Also in the notification.
 - 17 built-in patterns: wave, breath, pulse, heartbeat, stairs, tide, build-up, tease, storm, edge and more.
-- A pattern editor: 11 wave shapes, period, low and high level, duty, steps, a slow envelope and random wobble. Save your own patterns.
+- A pattern editor: 11 wave shapes, period, minimum and maximum, duty, steps, a slow envelope and random wobble. Save your own patterns.
 - Tempo from 0.25x to 4x for any pattern.
-- Start threshold calibration, so the low end of the slider is not wasted on a motor that only hums.
-- Keeps running with the screen off (foreground service). Stop and exit from the notification.
+- Start threshold calibration, so the low end is not wasted on a motor that only hums.
+- Keeps running with the screen off (foreground service). A Background operation section shows what could stop the app and opens the right settings screen, also on Xiaomi, Huawei, Honor, Oppo, Realme, OnePlus, Vivo, Samsung, Asus and Meizu.
+- Material You design with light and dark themes, wallpaper colors or an accent color of your choice.
 
 **Play together**
-- Share your toy with one link. The other person controls it from the APxxPlug app or from any web browser, with no install.
+- Share your toys with one link or a QR code. The other person controls them from the APxxPlug app (scan the code, tap the link or paste it) or from any web browser, with no install.
+- Choose which toys you share, each with its own power limit.
 - End-to-end encrypted (AES-256-GCM). The relay sees only random bytes.
-- Optional password, a power limit for others, a limit on how many people control at once, a title and a description.
-- Optional public list with search, so people can find your toy and play. A listed toy can still have a password.
-- **Hand over control**: while someone controls remotely or Intiface is in control, the controls on your phone lock. STOP still works.
-- No server of your own needed: the app uses free public MQTT brokers, or your own broker if you prefer.
+- Optional password, a limit on how many people control at once, your name and a description.
+- Optional public list with search, so people can find your toys. A listed room can still have a password.
+- Chat with the people in your room. Nothing is stored anywhere.
+- Lock your own controls while others control: STOP still works.
+- No server of your own needed: the app uses free public MQTT brokers, or your own servers if you prefer, optionally still listed on the public ones.
 
 **Works with everything that speaks buttplug.io**
 - Connects to Intiface Central as a websocket device. Games, video and funscript players, XToys and other buttplug.io clients can drive the plug.
+- The room protocol models toys with Buttplug v4 device features, ready for more toy kinds.
 
 **Languages**: English and Polish. The app follows the phone language, or the per-app language setting on Android 13 and newer.
 
 ## Screenshots
 
-| My toy | Ball | Pad | Patterns |
+| Toy | Mixed | Pad | Patterns |
 |:---:|:---:|:---:|:---:|
 | <img src="docs/screenshots/my-toy.png" width="190"> | <img src="docs/screenshots/ball.png" width="190"> | <img src="docs/screenshots/pad.png" width="190"> | <img src="docs/screenshots/patterns.png" width="190"> |
 
-| Pattern editor | Share | Join | Settings |
+| Pattern editor | Share | Control | Options |
 |:---:|:---:|:---:|:---:|
 | <img src="docs/screenshots/pattern-editor.png" width="190"> | <img src="docs/screenshots/share.png" width="190"> | <img src="docs/screenshots/join.png" width="190"> | <img src="docs/screenshots/settings.png" width="190"> |
 
@@ -108,12 +112,12 @@ The app has four tabs.
 
 | Tab | What it does |
 |---|---|
-| **My toy** | Control your own plug. Turn the plug on and it reacts at once; there is no pairing step. |
-| **Share** | Start sharing and send the link to someone. Set a title, a description, a power limit and an optional password. |
-| **Join** | Paste a link from someone, or pick a toy from the public list, and control it. |
-| **Settings** | Intiface, toy calibration, your own broker or web page, battery settings, and the app version. |
+| **Toys** | Your toys. Turn the plug on and it reacts at once; there is no pairing step. Tap a toy to control it. |
+| **Share** | Start sharing and send the link or show the QR code. Pick the shared toys and their power limits, set your name, a description and an optional password. |
+| **Control** | Scan a QR code, open or paste a link, or pick a room from the public list, and control the toys in it. |
+| **Options** | Range, calibration, Intiface, connection (web page, MQTT servers), background operation, appearance and the app version. |
 
-Links open the app directly when you tap them (Android may ask once which app to use), or you can share a link to APxxPlug from any messenger.
+Room links open the app directly (`https://apxxplug.github.io/app…` links are verified for the app, `apxxplug://` links always open it), or share a link to APxxPlug from any messenger.
 
 ## Intiface Central and buttplug.io
 
@@ -123,22 +127,23 @@ Every buttplug.io client (games, video players, funscript players, XToys and oth
 1. In Intiface Central, open **Settings** and turn on **Device Websocket Server** (port 54817).
 2. In **Devices**, under **Add New Websocket Device**, set **Protocol Type** to `omobo` and **Device Address** to `APxxPlug` (this field is the device name), then tap **Add Websocket Device**. It shows in the list above the form.
 3. Stop and start the server, so it loads the new device.
-4. In APxxPlug, open **Settings**, enter the address and tap **Connect to Intiface**:
+4. In APxxPlug, open **Options**, enter the address under **Intiface** and tap **Connect**:
    - Intiface Central on the same phone: `ws://127.0.0.1:54817`
    - Intiface on a PC over USB: run `adb reverse tcp:54817 tcp:54817`, then use `ws://127.0.0.1:54817`
    - Intiface on a PC over Wi-Fi: `ws://<pc-address>:54817`. This connection is not encrypted: use a trusted network only.
 
 The `omobo` protocol gives 101 power steps (0 to 100).
-While Intiface is in control, the level in the app is blue. Touching a control in the app takes control back.
+While Intiface is in control, the toy screen says so. Touching a control in the app takes control back.
 
 ## Remote control and privacy
 
-- Messages go through public MQTT brokers over a secure WebSocket: your phone is on `broker.hivemq.com` and `broker.emqx.io` at the same time, so the other person reaches you through whichever works. You can set your own broker in **Settings**, alone or together with the default ones.
+- Messages go through public MQTT brokers over a secure WebSocket: your phone is on `broker.hivemq.com` and `broker.emqx.io` at the same time, so the other person reaches you through whichever works. You can set your own servers in **Options → Connection**; they replace the default ones, and your public list entry can still be announced on the defaults.
 - Every message is encrypted with AES-256-GCM. The key is random and travels only inside the link, after the `#`, which browsers never send to any server.
 - With a password, the link has no key. The key comes from the password (PBKDF2-SHA256, 150 000 rounds) and the other person must type it. A short check value in the link tells at once whether the password is right.
 - Commands carry a sequence number and a timestamp, so a recorded message cannot be replayed. Each controller signs its commands with a key made for that visit, so nobody can kick someone out or send in their name, and a controller cannot be recognized across rooms.
 - Everything the owner publishes is signed with a key made for that link (ECDSA P-256), and the room id is the hash of that key. Nobody else can pass for the owner, and two links of the same owner cannot be linked. The brokers store nothing: a room exists only while you share it.
 - If everybody leaves for about 20 seconds while they are in control, the toy stops. If the owner goes silent, controllers see it as offline within 25 seconds.
+- A controller's STOP sets the level to 0. Only the owner can turn a toy off.
 - **New link** in the Share tab makes the old link stop working.
 - The public list is opt-in. A listed room without a password is open to anyone who sees it, within your power limit. When you take it off the list, the app offers a new link, because someone may have kept the old one.
 
@@ -170,16 +175,16 @@ No. The AP81 never transmits anything, so no app can read its battery.
 
 **The toy keeps vibrating after the app was killed.**
 The plug keeps the last level it heard. The app sends 0 when it closes, crashes or Bluetooth turns off, but if the system killed it outright the plug cannot hear that: press the button on the plug.
-When Bluetooth is off, the app also locks like STOP, so nothing set meanwhile (by you, a controller or Intiface) starts when Bluetooth comes back: press **Resume**.
+When Bluetooth goes off, the app turns the toy off like STOP, so nothing set meanwhile (by you, a controller or Intiface) starts when Bluetooth comes back: turn it on again.
 
 **Control from a browser stops when the tab is in the background.**
 Browsers slow down hidden tabs, so after a few minutes the page cannot say "still here" often enough and the owner drops it: the toy stops when nobody else is in control. Keep the tab in front.
 
 **Remote control stops with the screen off.**
-Tap the button in the bar at the top of the app to turn off battery optimization for APxxPlug. Some phones also have their own app killer: see [dontkillmyapp.com](https://dontkillmyapp.com/) for your brand.
+Open **Options → Background operation** and fix what is marked. Some phones also have their own app killer: the same section opens its settings where known, and [dontkillmyapp.com](https://dontkillmyapp.com/) has the details for your brand.
 
 **Is it safe to share a link?**
-Only the people who have the link (and the password, if you set one) can control the toy. Use the power limit, and use **New link** or **Stop sharing** whenever you want.
+Only the people who have the link or QR code (and the password, if you set one) can control the shared toys. Use the power limit, and use **New link** or **Stop sharing** whenever you want.
 
 ## Build from source
 
@@ -206,26 +211,34 @@ The [release workflow](.github/workflows/release.yml) checks that the tag is on 
 
 ```
 app/src/main/java/io/github/apxxplug/
-├── ControlService.kt      foreground service: owns the toy, mixes local, Intiface and remote control
+├── ControlService.kt      foreground service: owns the toys, mixes local, Intiface and remote control
 ├── toy/
+│   ├── Toy.kt             toy, features (Buttplug v4 types) and the driver interface
 │   ├── Protocol.kt        XMoment broadcast frame encoder
-│   ├── ToyRadio.kt        BLE advertising: several sets, level sampled at send time
+│   ├── ToyRadio.kt        AP81 driver: BLE advertising, several sets, level sampled at send time
 │   └── Patterns.kt        pattern model and waveform math
 ├── remote/
 │   ├── Mqtt.kt            minimal MQTT 3.1.1 codec
-│   ├── RemoteLink.kt      share your toy: room, encryption, public list entry
-│   └── RemoteClient.kt    join someone's toy, browse the public list
+│   ├── RemoteLink.kt      share your toys: room, encryption, public list entry, chat
+│   └── RemoteClient.kt    join someone's room, browse the public list
 ├── intiface/
 │   └── IntifaceLink.kt    Intiface Device Websocket client (omobo)
-└── ui/
-    ├── MainActivity.kt    the four tabs, built in code
-    └── Pad.kt             slider, ball and 2D pad touch control
+└── ui/                    Jetpack Compose + Material 3
+    ├── MainActivity.kt    permissions, links, QR scan, warnings
+    ├── App.kt             tabs, chat bar, warnings bar, Toys tab
+    ├── ToyScreen.kt       one toy screen for own toys and toys in someone's room
+    ├── ShareScreen.kt     Share tab, QR code
+    ├── ControlScreen.kt   Control tab: lobby, public list, room
+    ├── OptionsScreen.kt   Options tab, vendor autostart screens
+    ├── Pad.kt             slider and 2D pad touch control
+    ├── Theme.kt           light / dark, Material You, accent colors
+    └── Widgets.kt         shared building blocks
 app/src/main/res/          strings (values = English, values-pl = Polish), icons
 app/src/test/              protocol, crypto, pattern and translation tests
 docs/                      protocol notes, screenshots, artwork
 ```
 
-The app has one dependency (OkHttp for WebSockets) and no analytics.
+Dependencies: Jetpack Compose with Material 3, material-kolor (color scheme from an accent color), ZXing (QR codes) and OkHttp (WebSockets). No analytics.
 
 ## Contributing
 

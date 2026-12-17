@@ -115,48 +115,122 @@ class ProtocolTest {
 
     @Test
     fun floorScale() {
-        assertEquals(0, ControlService.scale(0, 15))
-        assertEquals(16, ControlService.scale(1, 15))
-        assertEquals(100, ControlService.scale(100, 15))
-        assertEquals(58, ControlService.scale(50, 15))
-        assertEquals(37, ControlService.scale(37, 0))
+        assertEquals(0, ToyRadio.scale(0, 15))
+        assertEquals(16, ToyRadio.scale(1, 15))
+        assertEquals(100, ToyRadio.scale(100, 15))
+        assertEquals(58, ToyRadio.scale(50, 15))
+        assertEquals(37, ToyRadio.scale(37, 0))
     }
 
     @Test
-    fun linkAndListing() {
+    fun links() {
         val r = RemoteLink.newRoom(null)
-        val url = RemoteLink.link("https://x.example/", r, "wss://my.broker/mqtt", true)
+        val servers = listOf("wss://my.broker/mqtt", "ws://10.0.0.2:8080/mqtt?x=1&y=2")
+        val url = RemoteLink.link("https://x.example/app", r, servers)
         val l = RemoteClient.parseLink(url)!!
-        assertEquals(r.id, l.room); assertEquals(r.keyInLink, l.key); assertEquals("wss://my.broker/mqtt", l.broker); assertTrue(l.alsoDefaults)
-        val pw = RemoteClient.parseLink("#r=${r.id}")!!
-        assertNull(pw.key); assertNull(pw.broker)
-        assertNull(RemoteClient.parseLink("https://x.example/"))
+        assertEquals(r.id, l.room); assertEquals(r.keyInLink, l.key); assertEquals(servers, l.brokers) // one b each, in order
+        assertArrayEquals(r.key, RemoteLink.roomFrom(l.room, l.key, null).key)
+        assertEquals(emptyList<String>(), RemoteClient.parseLink(RemoteLink.link("https://x.example/app", r, emptyList()))!!.brokers)
+        // Any scheme or host: the custom scheme, someone's own frontend, or just the fragment.
+        val frag = url.substringAfter('#')
+        for (u in listOf("apxxplug://join#$frag", "https://my.frontend.example/play/index.html#$frag", "#$frag", "  $url\n"))
+            assertEquals(u, r.id, RemoteClient.parseLink(u)!!.room)
+        val k = "k=${r.keyInLink}"
+        assertEquals(listOf("wss://a/mqtt"), RemoteClient.parseLink("#r=${r.id}&$k&b=wss%3A%2F%2Fa%2Fmqtt")!!.brokers)
+        // One bad server fails the whole link (no silent fall back to the defaults), as do more than 8.
+        assertNull(RemoteClient.parseLink("#r=${r.id}&$k&b=wss%3A%2F%2Fa%2Fmqtt&b=http%3A%2F%2Fnope"))
+        assertNull(RemoteClient.parseLink("#r=${r.id}&$k&b=wss://a/\"x"))
+        assertNull(RemoteClient.parseLink("#r=${r.id}&$k" + "&b=wss://a".repeat(9)))
+        // Exactly one of k and c.
+        assertNull(RemoteClient.parseLink("#r=${r.id}"))
+        assertNull(RemoteClient.parseLink("#r=${r.id}&$k&c=abcdefgh"))
+        assertNull(RemoteClient.parseLink("#r=${r.id}&c=short"))
+        assertNull(RemoteClient.parseLink("https://x.example/app"))
         assertNull(RemoteClient.parseLink("#r=${r.id}&k=short"))
         assertNull(RemoteClient.parseLink("#r=${r.id}&b=%zz")) // mangled escape: no crash
         val pr = RemoteLink.roomFrom(r.id, null, "hunter22")
-        val pl = RemoteClient.parseLink(RemoteLink.link("https://x.example/", pr, null, false))!!
+        val pl = RemoteClient.parseLink(RemoteLink.link("https://x.example/", pr, emptyList()))!!
         assertNull(pl.key); assertEquals(RemoteLink.keyCheck(pr.key), pl.check)
         assertNotEquals(pl.check, RemoteLink.keyCheck(RemoteLink.deriveKey("hunter23", r.id))) // wrong password shows
-        assertArrayEquals(r.key, RemoteLink.roomFrom(l.room, l.key, null).key)
-        assertEquals(listOf("wss://a"), RemoteLink.brokers("wss://a", false))
-        assertEquals(listOf("wss://a") + RemoteLink.DEFAULT_BROKERS, RemoteLink.brokers("wss://a", true))
-        assertEquals(RemoteLink.DEFAULT_BROKERS, RemoteLink.brokers("", true))
+    }
 
+    @Test
+    fun listing() {
+        val r = RemoteLink.newRoom(null)
         val t = RemoteLink.LOBBY + r.id
         fun signed(j: String) = E.sign(r.owner!!, t, org.json.JSONObject(j)).toString().toByteArray()
-        val ok = signed("""{"title":"T","desc":"D","k":"${r.keyInLink}","ts":5}""")
+        val k = "\"k\":\"${r.keyInLink}\""
+        val ok = signed("""{"name":"T","desc":"D",$k,"ts":5,"b":["wss://a/mqtt","ws://b"]}""")
         val e = RemoteClient.parseListing(r.id, ok)!!
-        assertEquals("T", e.title); assertEquals(r.keyInLink, e.key); assertEquals(5L, e.ts)
-        assertNull(RemoteClient.parseListing(r.id, signed("""{"title":"pw"}"""))!!.key)
+        assertEquals("T", e.name); assertEquals("D", e.desc); assertEquals(r.keyInLink, e.key); assertEquals(5L, e.ts)
+        assertEquals(listOf("wss://a/mqtt", "ws://b"), e.brokers)
+        assertTrue(RemoteClient.parseListing(r.id, signed("""{"name":"x",$k}"""))!!.brokers.isEmpty())
+        assertEquals("N".repeat(80), RemoteClient.parseListing(r.id, signed("""{"name":"${"N".repeat(99)}",$k}"""))!!.name)
+        assertNull(RemoteClient.parseListing(r.id, signed("""{"name":"x",$k,"b":["wss://a/mqtt","ftp://x"]}"""))) // junk server
+        assertNull(RemoteClient.parseListing(r.id, signed("""{"name":"x",$k,"b":[7]}""")))
+        assertNull(RemoteClient.parseListing(r.id, signed("""{"name":"neither"}""")))
+        assertNull(RemoteClient.parseListing(r.id, signed("""{"name":"both",$k,"c":"abcdefgh"}""")))
         assertNull(RemoteClient.parseListing(r.id, ByteArray(0))) // removed
         assertNull(RemoteClient.parseListing(r.id, signed("""{"k":"bad"}""")))
-        assertNull(RemoteClient.parseListing(r.id, """{"title":"unsigned"}""".toByteArray()))
+        assertNull(RemoteClient.parseListing(r.id, """{"name":"unsigned"}""".toByteArray()))
         assertNull(RemoteClient.parseListing(RemoteLink.newRoom(null).id, ok)) // someone else's entry under another id
         assertNull(RemoteClient.parseListing("../x", ok))
         assertNull(RemoteClient.parseListing(r.id, "not json".toByteArray()))
-        assertEquals("abcdefgh", RemoteClient.parseListing(r.id, signed("""{"title":"pw","c":"abcdefgh"}"""))!!.check)
+        assertEquals("abcdefgh", RemoteClient.parseListing(r.id, signed("""{"name":"pw","c":"abcdefgh"}"""))!!.check)
         assertNull(RemoteClient.parseListing(r.id, ("[".repeat(100_000)).toByteArray())) // too deep / too big: ignored, no crash
         assertNull(RemoteLink.open(r, t, RemoteLink.seal(r, t, org.json.JSONObject().put("x", 1)).also { it[20] = 0 }))
+    }
+
+    private fun toy(id: String, vararg out: String) =
+        Toy(id, id, "test", out.mapIndexed { i, o -> Feature(i, o, 100) }, PatternSpec())
+
+    @Test
+    fun commandTargets() {
+        val a = toy("a", "vibrate"); val b = toy("b", "vibrate")
+        fun cmd(j: String) = org.json.JSONObject(j)
+        assertEquals(listOf(a), ControlService.targets(cmd("""{"type":"level","toy":"a","level":5}"""), listOf(a, b)))
+        assertEquals(listOf(a, b), ControlService.targets(cmd("""{"type":"stop"}"""), listOf(a, b))) // stop without toy = all
+        assertEquals(listOf(b), ControlService.targets(cmd("""{"type":"stop","toy":"b"}"""), listOf(a, b)))
+        assertTrue(ControlService.targets(cmd("""{"type":"level","level":5}"""), listOf(a, b)).isEmpty()) // only stop may omit toy
+        assertTrue(ControlService.targets(cmd("""{"type":"level","toy":"c"}"""), listOf(a, b)).isEmpty()) // not shared or unknown
+    }
+
+    @Test
+    fun outCommand() {
+        val t = toy("t", "vibrate", "rotate", "position")
+        fun out(j: String) = t.applyOut(org.json.JSONArray(j))
+        assertTrue(out("""[{"i":0,"v":0.5},{"i":1,"v":-2},{"i":2,"v":0.25,"ms":300}]"""))
+        assertArrayEquals(doubleArrayOf(0.5, -1.0, 0.25), t.direct, 0.0) // rotate keeps its direction, clamped
+        assertTrue(out("""[{"i":0,"v":7},{"i":9,"v":1},{"i":1,"v":"NaN"},{"v":1},"x"]"""))
+        assertArrayEquals(doubleArrayOf(1.0, -1.0, 0.25), t.direct, 0.0) // others keep their output
+        assertTrue(out("""[{"i":2,"v":-1}]""")); assertEquals(0.0, t.direct!![2], 0.0) // only rotate goes negative
+        val before = t.direct!!.copyOf()
+        assertTrue(!out("""[{"i":5,"v":1}]""") && !out("[]") && !t.applyOut(null))
+        assertArrayEquals(before, t.direct, 0.0)
+        val gaps = Toy("g", "g", "test", listOf(Feature(3, "vibrate", 100), Feature(7, "rotate", 100)), PatternSpec())
+        assertTrue(gaps.applyOut(org.json.JSONArray("""[{"i":7,"v":-0.5},{"i":0,"v":1}]"""))) // by i, not by position
+        assertArrayEquals(doubleArrayOf(0.0, -0.5), gaps.direct, 0.0)
+        val info = t.infoJson()
+        assertEquals("rotate", info.getJSONArray("features").getJSONObject(1).getString("out"))
+        assertEquals(100, info.getInt("cap"))
+    }
+
+    @Test
+    fun ownerDataIsSanitized() { // a broken or hostile owner app must not crash the controller (org.json reads bare NaN)
+        val st = RemoteClient.readState(org.json.JSONObject("""{"online":true,"toys":[
+            {"id":"a","level":NaN,"speed":Infinity,"out":[NaN,0.5,-9,"x"]},{"id":""},{"id":"b","level":500,"speed":-1}]}"""))
+        val toys = st.getJSONArray("toys")
+        assertEquals(2, toys.length()) // empty id dropped
+        val a = toys.getJSONObject(0)
+        assertEquals(0, a.getInt("level")); assertEquals(1.0, a.getDouble("speed"), 0.0)
+        assertEquals("[0.5,-1]", a.getJSONArray("out").toString())
+        assertEquals(100, toys.getJSONObject(1).getInt("level")); assertEquals(0.1, toys.getJSONObject(1).getDouble("speed"), 0.0)
+        assertTrue(st.getBoolean("online"))
+        val info = RemoteClient.readInfo(org.json.JSONObject().put("name", "n".repeat(99)).put("desc", "d".repeat(3000))
+            .put("toys", org.json.JSONArray().put(org.json.JSONObject().put("id", "t").put("name", "x".repeat(99)).put("cap", 900))))
+        assertEquals(80, info.getString("name").length); assertEquals(2000, info.getString("desc").length)
+        val t = info.getJSONArray("toys").getJSONObject(0)
+        assertEquals(80, t.getString("name").length); assertEquals(100, t.getInt("cap"))
     }
 
     @Test
@@ -216,7 +290,7 @@ class ProtocolTest {
     fun translations() {
         fun read(dir: String): Pair<Set<String>, Map<String, Int>> {
             val xml = java.io.File("src/main/res/$dir/strings.xml").readText()
-            val names = Regex("""<string name="(\w+)"(?! translatable)""").findAll(xml).map { it.groupValues[1] }.toSet()
+            val names = Regex("""<(string|plurals) name="(\w+)"(?! translatable)""").findAll(xml).map { it.groupValues[2] }.toSet()
             val arrays = Regex("""<string-array name="(\w+)">(.*?)</string-array>""", RegexOption.DOT_MATCHES_ALL).findAll(xml)
                 .associate { it.groupValues[1] to Regex("<item>").findAll(it.groupValues[2]).count() }
             return names to arrays
@@ -228,6 +302,7 @@ class ProtocolTest {
         assertEquals(Shape.entries.size, enArrays["shapes"])
         assertEquals(Envelope.entries.size, enArrays["envelopes"])
         assertEquals(PatternSpec.PRESETS.size, enArrays["preset_names"])
+        assertEquals(ControlService.TX_POWERS.size, enArrays["tx_power"])
     }
 
     @Test
@@ -237,5 +312,21 @@ class ProtocolTest {
         assertEquals("?", RemoteLink.chatName(" \n "))
         assertEquals(32, RemoteLink.chatName("n".repeat(99)).length)
         assertEquals(3, RemoteLink.randomName().split(' ').size)
+    }
+
+    @Test
+    fun chatJoinLeave() {
+        fun line(j: String) = RemoteClient.chatLine(org.json.JSONObject(j), "me")
+        val join = line("""{"from":"x","name":"Fox\n1","event":"join","now":1}""")!!
+        assertEquals("join", join.event); assertEquals("Fox 1", join.name); assertEquals("", join.text)
+        assertEquals("leave", line("""{"from":"x","name":"Fox","event":"leave"}""")!!.event)
+        assertNull(line("""{"from":"x","name":"Fox","event":"kick"}""")) // unknown event: ignored
+        assertNull(line("""{"from":"x","event":5}"""))
+        val text = line("""{"from":"me","name":"A","text":"hi"}""")!!
+        assertNull(text.event); assertTrue(text.mine); assertEquals("hi", text.text)
+        val chat = io.github.apxxplug.remote.Chat()
+        chat.add(join); chat.add(text)
+        assertEquals(1, chat.total) // join and leave lines are not unread
+        assertEquals(2, chat.lines.size)
     }
 }

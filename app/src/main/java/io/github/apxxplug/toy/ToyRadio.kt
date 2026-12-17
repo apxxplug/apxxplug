@@ -16,9 +16,10 @@ import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
 import io.github.apxxplug.R
+import kotlin.math.roundToInt
 
 /**
- * Radio side. AP81 only listens (it never advertises back), so this is transmit-only.
+ * AP81 driver. The toy only listens (it never advertises back), so this is transmit-only.
  *
  * Android's minimum legacy advertising interval is 100 ms, so each frame goes on air only 1-2 times
  * and the toy, which scans only part of the time, may skip one; [SETS] parallel sets cut that.
@@ -30,21 +31,22 @@ import io.github.apxxplug.R
 class ToyRadio(
     private val appContext: Context,
     private val main: Handler,
-    /** Level 0..100 the toy should have right now; polled when a frame goes out. */
-    private val wanted: () -> Int,
+    /** Output 0..1 the toy should have right now; polled when a frame goes out. */
+    private val wanted: () -> Double,
     private val changed: () -> Unit,
     /** Bluetooth went off while the toy may have been running. */
-    private val btOff: () -> Unit = {},
-) {
+    private val btOff: () -> Unit,
+) : ToyDriver {
     private val adapter = appContext.getSystemService(BluetoothManager::class.java)?.adapter
 
-    var error: String? = null; private set
-    var advertising = false; private set
-    /** Measured gap between the last two frames, for the debug line. */
-    var lastGapMs = 0L; private set
+    override var error: String? = null; private set
+    private var advertising = false
+    override val active get() = advertising
     /** Since when a "0" frame is fully on air, 0 = not yet (or a level went out after it). */
-    var zeroOnAirSince = 0L; private set
+    private var zeroOnAirSince = 0L
     val bluetoothOn get() = adapter?.isEnabled == true
+    /** Below ~15 % the motor only hums: output 1 % maps here, 100 stays 100. Calibration knob. */
+    var floor = 15
     /** One of AdvertisingSetParameters.TX_POWER_*. Lower it to shrink range. Restarts the sets. */
     var txPower = AdvertisingSetParameters.TX_POWER_HIGH
         set(v) {
@@ -69,18 +71,35 @@ class ToyRadio(
     private var running = false
 
     private val pumpRunnable = Runnable { pump() }
+    private var offAt = 0L
 
-    fun start() {
+    override fun setOn(on: Boolean) {
+        main.removeCallbacks(goQuiet)
+        if (!on) { offAt = SystemClock.elapsedRealtime(); goQuiet.run(); return }
         if (running) return
         running = true
-        appContext.registerReceiver(stateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
-        if (adapter?.isEnabled != true) error = appContext.getString(R.string.radio_bt_off)
         oneShot = Protocol.CMD_START // vendor sends this once when it "connects" the toy
         pump()
     }
 
+    /**
+     * Off: the wanted level is 0 now. Advertising stops once "0" has been on air for a few frames (the toy may
+     * miss one), or after 2 s whatever happens: the toy keeps its last level, so it must not stop on a running one.
+     */
+    private val goQuiet: Runnable = Runnable {
+        if (!running) return@Runnable
+        val now = SystemClock.elapsedRealtime()
+        if (adapter?.isEnabled == true && sets.any { it != null } && (zeroOnAirSince == 0L || now - zeroOnAirSince < 300) && now - offAt < 2000) {
+            poke(); main.postDelayed(goQuiet, 50); return@Runnable
+        }
+        running = false
+        main.removeCallbacks(pumpRunnable)
+        stopSets()
+        changed()
+    }
+
     /** Call when the wanted level may have changed: sends now if the frame gap allows. */
-    fun poke() {
+    override fun poke() {
         if (running) pump()
     }
 
@@ -95,7 +114,7 @@ class ToyRadio(
         val wait = lastSent + FRAME_MS - now
         if (wait > 0) return schedule(wait)
 
-        val level = wanted().coerceIn(0, 100)
+        val level = scale((wanted().coerceIn(0.0, 1.0) * 100).roundToInt(), floor)
         val cmd = oneShot
         // Keep re-sending a steady level for a while (toy may have missed it), then go quiet until it changes.
         val steady = level == lastLevel && cmd == null
@@ -108,9 +127,9 @@ class ToyRadio(
         val payload = if (cmd != null) Protocol.payload(Protocol.BROADCAST, counter, cmd)
         else Protocol.vibrate(level, counter = counter)
         if (cmd == null) { lastLevel = level; if (level != 0) zeroOnAirSince = 0 }
-        lastGapMs = if (lastSent == 0L) 0 else now - lastSent
+        val gap = if (lastSent == 0L) 0 else now - lastSent
         lastSent = now
-        if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "tx gap=${lastGapMs}ms ${cmd?.let { "cmd=0x%02X".format(it) } ?: "level=$level"}")
+        if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "tx gap=${gap}ms ${cmd?.let { "cmd=0x%02X".format(it) } ?: "level=$level"}")
         transmit(AdvertiseData.Builder().addManufacturerData(Protocol.COMPANY_ID, payload).build(), now)
         schedule(FRAME_MS)
     }
@@ -279,9 +298,7 @@ class ToyRadio(
                 }
                 BluetoothAdapter.STATE_ON -> {
                     error = null
-                    // Force re-send of the current level. After Bluetooth went off mid-play the service is paused,
-                    // so this is a "0" (sent for HOLD_MS, then kept on air): it reaches the toy even if the
-                    // emergency "0" at switch-off did not.
+                    // Force re-send of the current level: the toy may have missed the emergency "0" at switch-off.
                     lastLevel = -1
                     oneShot = Protocol.CMD_START
                     changed()
@@ -291,11 +308,17 @@ class ToyRadio(
         }
     }
 
-    fun stop() {
+    init { // after stateReceiver: it must exist before it is registered
+        appContext.registerReceiver(stateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+        if (adapter?.isEnabled != true) error = appContext.getString(R.string.radio_bt_off)
+    }
+
+    override fun release() {
+        try { appContext.unregisterReceiver(stateReceiver) } catch (_: Exception) {}
+        main.removeCallbacks(goQuiet)
         if (!running) return
         running = false
         main.removeCallbacks(pumpRunnable)
-        try { appContext.unregisterReceiver(stateReceiver) } catch (_: Exception) {}
         // Still running: put "0" on air and give it a moment before the sets go (the toy keeps its last level).
         if (lastLevel != 0 && sets.any { it != null }) { sendZeroNow(); main.postDelayed({ stopSets() }, 500) }
         else stopSets()
@@ -326,5 +349,9 @@ class ToyRadio(
         const val FRAME_MS = 80L
         const val HOLD_MS = 2000L
         const val RETRY_MS = 3000L
+
+        /** 0 stays off; 1..100 spread over floor..100 so the whole slider is usable. */
+        fun scale(level: Int, floor: Int): Int =
+            if (level <= 0) 0 else floor + ((100 - floor) * level.coerceAtMost(100) + 50) / 100
     }
 }
