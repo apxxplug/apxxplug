@@ -98,11 +98,11 @@ Out of scope: denial of service by a broker or by a key holder (filling the room
 | `O`, `C` (topics) | 12 each | `b64u(HKDF(K, room, "apxxplug v1 topic o", 12))`, and the same with `"apxxplug v1 topic c"`; each is a 16-character topic with no `/` |
 | `run` | 12 | random, new each time the owner starts the room; text `b64u` |
 | run key pair | P-256 | owner's ephemeral ECDH key, new with each `run`, used only for ECDH. Its public key is published as `ek` (raw 65 bytes, b64u) in the signed `info`. The private key is erased when the run ends. |
-| controller key pair | P-256 | ephemeral, made for each join (one open page or room screen) and kept across reconnects and runs until the user leaves |
+| controller key pair | P-256 | ephemeral, made for each join (one open page or room screen) and kept across reconnects and runs until the user leaves. It signs the controller's hellos and is its ECDH key for `PK`. |
 | `id` | 12 | `SHA-256(controller public key)[0..12]`, text `b64u` |
-| `PK` (pairwise) | 32 | `HKDF(Z, room \|\| run, "apxxplug v1 pair", 32)`, where `Z` = ECDH X coordinate (32 bytes) of the controller key and the owner's run key (`ek`) |
+| `PK` (pairwise) | 32 | `HKDF(Z, room \|\| run, "apxxplug v1 pair", 32)`, where `Z` = ECDH X coordinate (32 bytes) of the controller key (the `pk` of its signed hello) and the owner's run key (`ek`) |
 
-No key is used for both signing and ECDH. Because the run key is erased, every run has forward secrecy for commands and chat sent on C: a later theft of the owner phone or of `K` does not open the `PK` traffic of past runs. Traffic sealed with `EK` (owner messages, hellos) is not covered.
+The owner's long-term key only signs, and the owner does ECDH only with its run key. A controller's key lives for one join only, so it does both (a WebCrypto page imports it twice, once per algorithm). Because the run key is erased, every run has forward secrecy for commands and chat sent on C: a later theft of the owner phone or of `K` does not open the `PK` traffic of past runs. Traffic sealed with `EK` (owner messages, hellos) is not covered.
 A wrong password gives other topics, so the controller only hears silence; after 15 s it shows "Owner offline or wrong password".
 
 ### Envelope
@@ -116,7 +116,7 @@ bucket    = smallest of 256, 1024, 4096, 16384 with 2 + len <= bucket
 - Payload sizes on the wire are therefore 284, 1052, 4124 or 16412 bytes. Receivers drop any other size, any payload that does not decrypt, and any `len` that does not fit.
 - A body that does not fit 16384 is not sent (senders keep within the limits below).
 - `key` is `EK` for everything on O and for `hello` on C, and `PK` for every other message on C. List messages are signed but not sealed (see Public list).
-- Receivers drop any PUBLISH with the retain flag set. On every connect the owner publishes an empty retained message on O, C and its list topic, which clears them.
+- Receivers drop any PUBLISH with the retain flag set. On every connect the owner publishes an empty retained message on O and C, and on its list topic only while it is listed (else it would show its room id), which clears them.
 
 **Signed body** (owner messages on O, `hello`, list entries):
 
@@ -139,7 +139,7 @@ A message whose required fields are missing is dropped.
 | Direction | Rule |
 |---|---|
 | Owner to everyone | every message on O carries `run` and `n` (1, 2, 3 … for each run, shared by all types). A controller keeps `run` and the last `n`, and drops a message with `n <= last`. |
-| New run | a validly signed message with another `run` is shown (info, state), but the controller joins that run only by hello, and counts as in it only when a state of that run lists its `id`. A controller never goes back to a run it has left during this join, so replays of earlier runs fail. |
+| New run | a controller keeps its current run (the run a state last confirmed it is in) until a state of **another** run lists its own `id` in `ctl`. Ids are fresh for every join, so a replay from an earlier run can never list it, and a replayed info or state of another run never moves it. Before that confirmation it keeps listening to every run (each with its own `n`) and sends hello to the run of the newest info it saw, as well as to its current run. When a confirmed run is superseded by another confirmed run, or the owner `close`s it, it goes into the controller's left set: messages of runs in that set are dropped for the rest of the join. |
 | Controller to owner | every message carries `seq`, strictly increasing over the whole join (hello included). The owner keeps the last `seq` of every admitted `id` for the whole run and drops `seq <= last`. |
 | Across runs | `PK` depends on `run`, so commands from an earlier run do not decrypt. A `hello` names its `run` (see below). |
 
@@ -187,7 +187,7 @@ Sent only while at least one controller is present, or in answer to `want`.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `ctl` | [{`id`, `name`, `ack`}] | present controllers (≤ 32). `name` is resolved by the owner. `ack` is the last `seq` the owner processed from that controller (applied or refused). |
+| `ctl` | [{`id`, `name`, `ack`}] | present controllers (≤ 32). `name` is resolved by the owner. `ack` is the `seq` of the last `set` or `read` the owner processed from that controller (applied or refused; `-1` before any). Hellos and chat do not move it. |
 | `toys` | [toy state] | one per toy in info |
 
 | Toy state field | Type | Meaning |
@@ -213,7 +213,7 @@ The owner never streams sampled outputs. A playing pattern produces no traffic b
 
 ### Controller messages (topic C)
 
-**`hello`** (signed with the controller key, sealed with `EK`): sent at once on connect, then every 5 s, including while waiting for an owner.
+**`hello`** (signed with the controller key, sealed with `EK`): sent at once on connect, then every 5 s, including while waiting for an owner. The signer `pk` is also the controller's ECDH key.
 
 | Field | Type | Limit | Meaning |
 |---|---|---|---|
@@ -223,7 +223,7 @@ The owner never streams sampled outputs. A playing pattern produces no traffic b
 | `name` | string | 1..32 | chat name. This is the only source of the name. |
 | `caps` | [string] | ≤ 16 × 16 | controller features, e.g. `out`, `inputs`. The owner may use them only to choose what to send. |
 
-Every later message is sealed with `PK`. The controller verifies the `pk` of the owner's messages against `room`. When it has a signed `info` of the current `run`, it takes `ek` from that info and derives `PK`. Until then it sends only `hello`, with `want` set.
+Every later message is sealed with `PK`. The controller verifies the `pk` of the owner's messages against `room`. When it has a signed `info` of a `run`, it takes `ek` from that info and derives that run's `PK`; the owner derives the same from the `pk` of the hello. Until then it sends only `hello`, with `run: ""` and `want` set.
 
 **`set`**: idempotent desired state of one toy. The controller always sends everything it wants for that toy.
 
@@ -244,7 +244,8 @@ It clamps everything to the toy's `cap`, sets `src = remote` and `by = id`, and 
 Controllers show it as "You control it" for their own `id`, "Intiface controls it" for `src: intiface`, and "Controlled by: <name>" otherwise, with the name taken from `ctl`.
 A controller re-sending a pending `set` can briefly take a toy back. This lasts at most 15 s, the lifetime of a pending set, and only for a `set` the owner never processed, because a processed `set` is acked and no longer re-sent.
 
-**Re-sending.** A `set` stays pending until a `state` shows `ack >= seq` for the controller's id.
+**Re-sending.** A `set` stays pending until a `state` shows `ack == seq` of its latest send for the controller's id.
+`ack` is a high-water mark, so a larger `ack` does not prove that this set arrived (a later command may have passed a lost one): the set is then simply re-sent.
 Pending sets are re-sent every 1 s and right after every reconnect, each time with a new `seq` (re-sending is safe because `set` is idempotent).
 A pending set older than 15 s (by the controller's monotonic clock) is dropped instead, so a long-dead command never comes back.
 On a new run the controller drops all pending sets and shows the new state: the owner has stopped everything.
@@ -317,14 +318,15 @@ The owner publishes every message on every broker of its list (same bytes, same 
 | State | On | Does |
 |---|---|---|
 | idle | opens a link | parse it, derive `K` (PBKDF2 for a password, off the UI thread), `EK`, `O`, `C`; make a key pair; connect to the first broker; subscribe to O; send `hello` (`run: ""`, `want`) |
-| waiting | a valid owner `info` | check `pk` against `room`, take `run` and `ek`, derive `PK`, send `hello` with `run` |
+| waiting | a valid owner `info` | check `pk` against `room`, take `run` and `ek`, derive that run's `PK`, send `hello` with `run` |
 | waiting | 15 s without an owner message | "Owner offline or wrong password"; keep sending hello |
 | in | a `state` lists its `id` | in the room; show the toys and enable the controls |
-| in | `ack >= seq` | the set is no longer pending |
-| in | a state no longer lists its `id` | it was dropped (timeout): drop pending sets, keep sending hello (re-admitted under the same id) |
-| in | a valid message with a new `run` | put the old run in the left set, drop pending sets, `hello` with `want` until the `info` of the new run arrives, then derive the new `PK` from its `ek` and send `hello` with the new run |
+| in | `ack == seq` of a pending set's latest send | the set is no longer pending |
+| in | a state of its run no longer lists its `id` | it was dropped (timeout): drop pending sets, keep sending hello (re-admitted under the same id) |
+| in | a valid `info` of another `run` | derive that run's `PK` and also send `hello` with that run; stay in the current run |
+| in | a state of another `run` lists its `id` | put the old run in the left set, drop pending sets, continue in the new run |
 | any | 25 s without a valid owner message | show the owner offline; with more brokers, try this one again, then the next |
-| any | `close` | "Owner left"; wait as in waiting |
+| any | `close` of its run | "Owner left"; the run goes into the left set; wait as in waiting |
 | any | user leaves | send `bye`, disconnect, forget the keys |
 
 A controller uses one broker at a time. It reconnects with backoff: the same broker twice, then the next one.
@@ -418,7 +420,7 @@ Owner data (before signing and sealing):
 Controller data:
 
 ```json
-{"t": "hello", "seq": 11, "run": "q3Zb1xVd0aK9mPLc", "name": "Ola", "caps": ["out"]}
+{"t": "hello", "seq": 11, "run": "q3Zb1xVd0aK9mPLc", "want": false, "name": "Ola", "caps": ["out"]}
 {"t": "set", "seq": 12, "toy": "apxx", "level": 0.6, "speed": 1, "preset": 2}
 {"t": "set", "seq": 13, "toy": "apxx", "level": 0}
 {"t": "set", "seq": 14, "toy": "lush", "out": [{"i": 0, "v": 0.5}, {"i": 1, "v": -0.3}]}

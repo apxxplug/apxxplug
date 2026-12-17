@@ -138,11 +138,11 @@ While Intiface is in control, the toy screen says so. Touching a control in the 
 ## Remote control and privacy
 
 - Messages go through public MQTT brokers over a secure WebSocket: your phone is on `broker.hivemq.com` and `broker.emqx.io` at the same time, so the other person reaches you through whichever works. You can set your own servers in **Options → Connection**; they replace the default ones, and your public list entry can still be announced on the defaults.
-- Every message is encrypted with AES-256-GCM. The key is random and travels only inside the link, after the `#`, which browsers never send to any server.
-- With a password, the link has no key. The key comes from the password (PBKDF2-SHA256, 150 000 rounds) and the other person must type it. A short check value in the link tells at once whether the password is right.
-- Commands carry a sequence number and a timestamp, so a recorded message cannot be replayed. Each controller signs its commands with a key made for that visit, so nobody can kick someone out or send in their name, and a controller cannot be recognized across rooms.
+- Every message is padded to a few fixed sizes and encrypted with AES-256-GCM. The key is random and travels only inside the link, after the `#`, which browsers never send to any server. The topics on the broker are derived from the key, so they look random.
+- With a password, the link has no key. The key comes from the password (PBKDF2-SHA256, 600 000 rounds, salted with the room) and the other person must type it. Nothing in the link or the list checks the password: a wrong one simply hears nothing.
+- Each controller gets its own key with the owner for every sharing session (ECDH), so other people with the link can't read or forge its commands, and past sessions stay secret. Commands carry a sequence number, so a recorded message cannot be replayed; no clocks are involved.
 - Everything the owner publishes is signed with a key made for that link (ECDSA P-256), and the room id is the hash of that key. Nobody else can pass for the owner, and two links of the same owner cannot be linked. The brokers store nothing: a room exists only while you share it.
-- If everybody leaves for about 20 seconds while they are in control, the toy stops. If the owner goes silent, controllers see it as offline within 25 seconds.
+- When a controller leaves or goes silent for 15 seconds, what it was driving stops. If the owner loses every server for 15 seconds, remotely driven toys stop. Controllers see a silent owner as offline within 25 seconds.
 - A controller's STOP sets the level to 0. Only the owner can turn a toy off.
 - **New link** in the Share tab makes the old link stop working.
 - The public list is opt-in. A listed room without a password is open to anyone who sees it, within your power limit. When you take it off the list, the app offers a new link, because someone may have kept the old one.
