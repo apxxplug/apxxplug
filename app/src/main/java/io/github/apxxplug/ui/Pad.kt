@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
@@ -74,8 +75,10 @@ fun Pad(
 
     val c = MaterialTheme.colorScheme
     val track = c.surfaceContainerHighest
-    val accent = if (enabled) c.primary else c.onSurface.copy(alpha = 0.38f)
-    val ink = c.onSurface
+    // Disabled colors are made opaque over the track: a see-through ball would show the fill edge through it.
+    val accent = if (enabled) c.primary else c.onSurface.copy(alpha = 0.38f).compositeOver(track)
+    val fill = if (enabled) c.primary.copy(alpha = 0.3f).compositeOver(track) else c.onSurface.copy(alpha = 0.12f).compositeOver(track)
+    val ink = if (enabled) c.onSurface else c.onSurface.copy(alpha = 0.38f)
     val measurer = rememberTextMeasurer()
     val style = MaterialTheme.typography.bodyLarge
 
@@ -139,7 +142,6 @@ fun Pad(
         // Fill and glow stay inside the track shape.
         val shape = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, w, h, corner)) }
         clipPath(shape) {
-            val fill = accent.copy(alpha = 0.3f)
             val line = 2.dp.toPx()
             when (mode) {
                 PadMode.XY -> { drawRect(fill, Offset(cx - line / 2, 0f), Size(line, h)); drawRect(fill, Offset(0f, cy - line / 2), Size(w, line)) }
