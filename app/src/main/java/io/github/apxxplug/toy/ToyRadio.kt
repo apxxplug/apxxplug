@@ -80,6 +80,8 @@ class ToyRadio(
     private var counter = 0
     private var oneShot: Int? = null // CMD_START, goes out before the next level frame
     private var running = false
+    /** A steady "0" was on air long enough: sets stopped, no pump, until the level changes (battery: the toy may sit on 0 for hours). */
+    private var parked = false
 
     private val pumpRunnable = Runnable { pump() }
     private var offAt = 0L
@@ -143,8 +145,14 @@ class ToyRadio(
         val cmd = oneShot
         // Keep re-sending a steady level for a while (toy may have missed it), then go quiet until it changes.
         val steady = level == lastLevel && cmd == null
+        if (steady && parked) return // the next change pokes us
         // Quiet only while some set is on air; with none, keep going so transmit() retries starting them.
-        if (steady && now - lastChangeAt > HOLD_MS && sets.any { it != null }) return schedule(FRAME_MS)
+        if (steady && now - lastChangeAt > HOLD_MS && sets.any { it != null }) {
+            // "0" fully on air for the whole hold: the toy has it, nothing left to repeat. A new level restarts the sets.
+            if (level == 0 && zeroOnAirSince > 0) { parked = true; stopSets(); return }
+            return schedule(FRAME_MS)
+        }
+        parked = false
         if (!steady) lastChangeAt = now
         oneShot = null
 
