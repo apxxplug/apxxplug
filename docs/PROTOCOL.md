@@ -209,7 +209,7 @@ The owner never streams sampled outputs. A playing pattern produces no traffic b
 
 **`event`**: fields `e` (`join` or `leave`), `id`, `name`. Readers show it as a muted line ("X joined" / "X left"), do not count it as unread, and ignore an `e` they do not know.
 
-**`close`**: the owner stops sharing. Controllers show "Owner left", keep the run in their left set, and wait (their hello continues).
+**`close`**: the owner stops sharing or restarts the room (a new run follows a restart). Controllers show "Owner left", keep the run in their left set, and wait (their hello continues).
 
 ### Controller messages (topic C)
 
@@ -245,7 +245,7 @@ Controllers show it as "You control it" for their own `id`, "Intiface controls i
 A controller re-sending a pending `set` can briefly take a toy back. This lasts at most 15 s, the lifetime of a pending set, and only for a `set` the owner never processed, because a processed `set` is acked and no longer re-sent.
 
 **Re-sending.** A `set` stays pending until a `state` shows `ack == seq` of its latest send for the controller's id.
-`ack` is a high-water mark, so a larger `ack` does not prove that this set arrived (a later command may have passed a lost one): the set is then simply re-sent.
+`ack` is the seq of the last processed `set` or `read`, not a high-water mark: a pending set counts as delivered only when `ack` equals the seq of its latest send. A different (larger) `ack` does not prove that this set arrived (a later command may have passed a lost one), so the set is simply re-sent.
 Pending sets are re-sent every 1 s and right after every reconnect, each time with a new `seq` (re-sending is safe because `set` is idempotent).
 A pending set older than 15 s (by the controller's monotonic clock) is dropped instead, so a long-dead command never comes back.
 On a new run the controller drops all pending sets and shows the new state: the owner has stopped everything.
@@ -308,7 +308,7 @@ The owner refuses a pattern with an unknown `shape` or `envelope`. A controller 
 | open | the controller has been present 5 s | send `join` |
 | open | changes | `state`, debounced; heartbeat every 10 s while anyone is present |
 | open | all brokers down for 15 s | stop every remotely driven toy; keep reconnecting with backoff |
-| restart | servers or list settings change | stop every remotely driven toy, then go to start (new run) |
+| restart | servers or list settings change | stop every remotely driven toy, send `close`, then go to start (new run) |
 | stop | user stops sharing | stop remote toys, send `close`, disconnect |
 
 The owner publishes every message on every broker of its list (same bytes, same `n`), and takes C from all of them (duplicates fall to `seq`).
