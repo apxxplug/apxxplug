@@ -290,7 +290,7 @@ The owner refuses a pattern with an unknown `shape` or `envelope`. A controller 
 | owner silence before a controller shows it offline and moves to the next broker | 25 s |
 | owner without any broker before it stops remote toys | 15 s |
 | new controllers admitted, room-wide | at most 1 per second |
-| minimum presence before a `join` event | 5 s |
+| minimum presence before a `join` event | 5 s (a controller's first chat line announces it at once, before the line) |
 | `hello` signatures checked | at most 20 per second (the rest dropped) |
 | chat, room-wide / per controller | 5 lines/s (burst 10) / 1 line/s (burst 3), token buckets |
 | list announce / answer to `ask` / list expiry | 60 s / at most 1 per 10 s with 0..2 s random delay / 5 min without a message |

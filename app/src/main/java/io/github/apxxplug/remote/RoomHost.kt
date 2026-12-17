@@ -222,7 +222,10 @@ class RoomHost(private val ctx: Context, private val main: Handler, private val 
             "read" -> { g.ack = seq; stateChanged() }
             "chat" -> {
                 val t = Wire.line(d.optString("text"))
-                if (t.isNotEmpty() && g.chat.take(now) && roomChat.take(now)) relay(g.id, g.name, t)
+                if (t.isNotEmpty() && g.chat.take(now) && roomChat.take(now)) {
+                    if (!g.joined) { g.joined = true; event(g, ChatLine.JOIN) } // whoever speaks is announced first, even before 5 s
+                    relay(g.id, g.name, t)
+                }
             }
             "bye" -> leave(g)
         }
