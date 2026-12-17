@@ -7,7 +7,7 @@ import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -35,6 +35,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.apxxplug.BuildConfig
@@ -147,7 +150,8 @@ private fun Accents(ui: Ui) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (materialYou) Swatch(Brush.sweepGradient(listOf(ACCENT_DEFAULT, 0xFFFFA726.toInt(), 0xFF66BB6A.toInt(), 0xFF42A5F5.toInt(), 0xFFAB47BC.toInt(), ACCENT_DEFAULT).map { Color(it) }),
             act.accent == ACCENT_YOU, stringResource(R.string.material_you)) { picking = false; act.pickAccent(ACCENT_YOU) }
-        for (c in ACCENTS) Swatch(SolidColor(Color(c)), act.accent == c && !picking, null) { picking = false; act.pickAccent(c) }
+        val names = stringArrayResource(R.array.accent_names)
+        ACCENTS.forEachIndexed { i, c -> Swatch(SolidColor(Color(c)), act.accent == c && !picking, names[i]) { picking = false; act.pickAccent(c) } }
         val own = if (custom) Color(act.accent) else MaterialTheme.colorScheme.surfaceContainerHighest
         Swatch(SolidColor(own), picking, stringResource(R.string.custom_color), R.drawable.ic_add) { picking = true }
     }
@@ -163,12 +167,13 @@ private fun Accents(ui: Ui) {
 }
 
 @Composable
-private fun Swatch(fill: Brush, selected: Boolean, description: String?, @DrawableRes icon: Int? = null, onClick: () -> Unit) {
+private fun Swatch(fill: Brush, selected: Boolean, description: String, @DrawableRes icon: Int? = null, onClick: () -> Unit) {
     val ring = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent
-    Box(Modifier.size(44.dp).border(2.dp, ring, CircleShape).padding(4.dp).clip(CircleShape).background(fill).clickable(onClickLabel = description, onClick = onClick),
-        contentAlignment = Alignment.Center) {
-        if (selected) Ico(R.drawable.ic_ok, description, Modifier.size(20.dp), Color.White)
-        else if (icon != null) Ico(icon, description, Modifier.size(22.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+    // 48 dp touch target, read out as "<color>, selected".
+    Box(Modifier.size(48.dp).clip(CircleShape).selectable(selected, role = Role.RadioButton, onClick = onClick).semantics { contentDescription = description }
+        .border(2.dp, ring, CircleShape).padding(4.dp).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
+        if (selected) Ico(R.drawable.ic_ok, null, Modifier.size(20.dp), Color.White)
+        else if (icon != null) Ico(icon, null, Modifier.size(22.dp), MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

@@ -42,6 +42,8 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -122,7 +124,9 @@ private fun ToysScreen(ui: Ui) = Page {
             else -> stringResource(R.string.ready)
         }
         // Opening the toy turns it on (STOP already zeroed its level); off at app start until then.
-        ToyCard(t.name, status, { selected = t.id; if (!t.on && s.bluetoothOn) s.setOn(t, true) }) { Switch(t.on, { s.setOn(t, it) }) }
+        ToyCard(t.name, status, { selected = t.id; if (!t.on && s.bluetoothOn) s.setOn(t, true) }) {
+            Switch(t.on, { s.setOn(t, it) }, Modifier.semantics { contentDescription = t.name })
+        }
     }
 }
 

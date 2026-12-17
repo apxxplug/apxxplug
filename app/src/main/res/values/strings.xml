@@ -27,6 +27,8 @@
     <string name="locked_help">Control handed over: only STOP works here.</string>
     <string name="power">Power</string>
     <string name="tempo">Tempo</string>
+    <string name="tempo_faster">Faster</string>
+    <string name="tempo_slower">Slower</string>
     <string name="pad_help">Up and down: power. Left and right: tempo.</string>
     <string name="steady_power">Steady power</string>
     <string name="falling_power">Falling power</string>
@@ -189,6 +191,14 @@
         <item>Vertical</item>
         <item>Mixed</item>
         <item>Pad</item>
+    </string-array>
+    <string-array name="accent_names">
+        <item>Pink</item>
+        <item>Purple</item>
+        <item>Blue</item>
+        <item>Teal</item>
+        <item>Green</item>
+        <item>Orange</item>
     </string-array>
     <string-array name="themes">
         <item>System</item>

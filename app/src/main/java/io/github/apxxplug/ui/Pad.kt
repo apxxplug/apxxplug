@@ -25,7 +25,9 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.semantics
@@ -48,13 +50,14 @@ enum class PadMode { H, V, XY }
  * falling, so it goes on with the screen off): then the ball follows [x], [y] at once.
  * [steps] > 0 snaps H/V to that many inner stops. Without [grabAtOnce] a H pad waits to see a sideways drag or a tap,
  * so a page can still scroll over it (settings); the toy pads grab at once.
+ * Accessibility: H/V and the 2D pad's y (power) are a slider; [actions] reach the 2D pad's x.
  */
 @Composable
 fun Pad(
     mode: PadMode, x: Float, y: Float, label: (Float, Float) -> String, onChange: (Float, Float) -> Unit,
     modifier: Modifier = Modifier, enabled: Boolean = true, sinks: Boolean = false,
     onPress: () -> Unit = {}, onRelease: (Float, Float) -> Unit = { _, _ -> },
-    steps: Int = 0, grabAtOnce: Boolean = true,
+    steps: Int = 0, grabAtOnce: Boolean = true, actions: List<CustomAccessibilityAction> = emptyList(),
 ) {
     var held by remember { mutableStateOf(false) }
     var quietUntil by remember { mutableLongStateOf(0L) }
@@ -88,13 +91,14 @@ fun Pad(
     fun radius(w: Float, h: Float, density: Float) = when (mode) { PadMode.H -> h / 2; PadMode.V -> w / 2; PadMode.XY -> 28 * density }
     Canvas(modifier.semantics {
         contentDescription = text
-        if (mode != PadMode.XY) {
-            progressBarRangeInfo = ProgressBarRangeInfo(axis, 0f..1f, steps)
-            if (enabled) setProgress { raw ->
+        progressBarRangeInfo = ProgressBarRangeInfo(axis, 0f..1f, steps)
+        if (enabled) {
+            setProgress { raw ->
                 val v = snap(raw)
                 press() // a power pad: stop the falling ball first, like a finger
                 if (mode == PadMode.H) change(v, vy) else change(vx, v); true
             }
+            customActions = actions
         }
     }.pointerInput(mode, steps, grabAtOnce) {
         fun move(p: Offset) {

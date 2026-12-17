@@ -23,6 +23,8 @@
     <string name="locked_help">Sterowanie oddane: tutaj działa tylko STOP.</string>
     <string name="power">Moc</string>
     <string name="tempo">Tempo</string>
+    <string name="tempo_faster">Szybciej</string>
+    <string name="tempo_slower">Wolniej</string>
     <string name="pad_help">Góra i dół: moc. Lewo i prawo: tempo.</string>
     <string name="steady_power">Moc stała</string>
     <string name="falling_power">Moc opadająca</string>
@@ -191,6 +193,14 @@
         <item>Pionowe</item>
         <item>Mieszane</item>
         <item>Pad</item>
+    </string-array>
+    <string-array name="accent_names">
+        <item>Różowy</item>
+        <item>Fioletowy</item>
+        <item>Niebieski</item>
+        <item>Morski</item>
+        <item>Zielony</item>
+        <item>Pomarańczowy</item>
     </string-array>
     <string-array name="themes">
         <item>Systemowy</item>

@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.apxxplug.R
@@ -169,6 +170,8 @@ fun ToyScreen(ui: Ui, t: Target, onBack: (() -> Unit)?) {
     val setTempo = { v: Float -> t.setSpeed(tempoOf(v)) }
     val powerName = stringResource(R.string.power)
     val tempoName = stringResource(R.string.tempo)
+    val faster = stringResource(R.string.tempo_faster)
+    val slower = stringResource(R.string.tempo_slower)
     // Wide pads: name and value on one line. Narrow vertical ones: two lines.
     val powerH = { v: Float -> "$powerName ${pct(v)}" }
     val tempoH = { v: Float -> "$tempoName ${spd(v)}" }
@@ -177,10 +180,11 @@ fun ToyScreen(ui: Ui, t: Target, onBack: (() -> Unit)?) {
 
     /** A power pad stops the falling ball while held and lets it fall from where the finger left it. */
     @Composable
-    fun PowerPad(m: PadMode, x: Float, y: Float, label: (Float, Float) -> String, set: (Float, Float) -> Unit, mod: Modifier) =
+    fun PowerPad(m: PadMode, x: Float, y: Float, label: (Float, Float) -> String, set: (Float, Float) -> Unit, mod: Modifier,
+                 actions: List<CustomAccessibilityAction> = emptyList()) =
         Pad(m, x, y, label, set, mod, ok, sinks = fall, onPress = { s.fall.cancel(t.own) }, onRelease = { rx, ry ->
             if (fall) s.fall.start((if (m == PadMode.H) rx else ry).toDouble(), fallSec, t.own, fallTo)
-        })
+        }, actions = actions)
 
     @Composable
     fun TempoPad(m: PadMode, v: Float, label: (Float) -> String, mod: Modifier) =
@@ -222,7 +226,10 @@ fun ToyScreen(ui: Ui, t: Target, onBack: (() -> Unit)?) {
                 TempoPad(PadMode.H, tempo, tempoH, Modifier.fillMaxWidth().height(68.dp))
             }
             else -> {
-                PowerPad(PadMode.XY, tempo, power, { x, y -> "${pct(y)} · ${spd(x)}" }, { x, y -> setPower(y); setTempo(x) }, Modifier.fillMaxWidth().height(340.dp))
+                // Screen readers: power is the slider, tempo goes by these steps (an eighth of the range, about 1.2x).
+                val tempoBy = { d: Float -> CustomAccessibilityAction(if (d > 0) faster else slower) { setTempo((tempo + d).coerceIn(0f, 1f)); true } }
+                PowerPad(PadMode.XY, tempo, power, { x, y -> "${pct(y)} · ${spd(x)}" }, { x, y -> setPower(y); setTempo(x) }, Modifier.fillMaxWidth().height(340.dp),
+                    listOf(tempoBy(0.125f), tempoBy(-0.125f)))
                 Help(stringResource(R.string.pad_help))
             }
         }
