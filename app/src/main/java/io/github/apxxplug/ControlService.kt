@@ -124,8 +124,6 @@ class ControlService : Service(), RemoteLink.Host {
             NotificationChannel(CHANNEL, getString(R.string.channel_control), NotificationManager.IMPORTANCE_LOW)
         )
         startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        // On at start, unless Bluetooth is off: then it waits for the owner like after a STOP.
-        for (t in toys) setOn(t, radio.bluetoothOn)
         main.post(tick)
     }
 

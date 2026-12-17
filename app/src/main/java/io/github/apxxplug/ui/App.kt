@@ -120,7 +120,8 @@ private fun ToysScreen(ui: Ui) = Page {
             t.percent > 0 -> stringResource(R.string.sending, t.percent)
             else -> stringResource(R.string.ready)
         }
-        ToyCard(t.name, status, { selected = t.id }) { Switch(t.on, { s.setOn(t, it) }) }
+        // Opening the toy turns it on (STOP already zeroed its level); off at app start until then.
+        ToyCard(t.name, status, { selected = t.id; if (!t.on && s.bluetoothOn) s.setOn(t, true) }) { Switch(t.on, { s.setOn(t, it) }) }
     }
 }
 

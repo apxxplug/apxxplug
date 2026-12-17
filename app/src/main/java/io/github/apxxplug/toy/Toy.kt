@@ -37,8 +37,8 @@ interface ToyDriver {
 class Toy(val id: String, val name: String, val kind: String, val features: List<Feature>, firstPattern: PatternSpec) {
     lateinit var driver: ToyDriver
 
-    /** Off = the owner's STOP: output 0, every source ignored until the owner turns it on. */
-    var on = true
+    /** Off = the owner's STOP: output 0, every source ignored until the owner turns it on. Off at start: opening the toy turns it on. */
+    var on = false
     /** Main slider 0..100: plain level for a constant pattern, peak for others. */
     var level = 0
     var speed = 1.0
