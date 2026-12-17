@@ -36,6 +36,8 @@ class ToyRadio(
     private val changed: () -> Unit,
     /** Bluetooth went off while the toy may have been running. */
     private val btOff: () -> Unit,
+    /** The toy's start threshold, [Toy.floor]. */
+    private val floor: () -> Int,
 ) : ToyDriver {
     private val adapter = appContext.getSystemService(BluetoothManager::class.java)?.adapter
 
@@ -45,8 +47,6 @@ class ToyRadio(
     /** Since when a "0" frame is fully on air, 0 = not yet (or a level went out after it). */
     private var zeroOnAirSince = 0L
     val bluetoothOn get() = adapter?.isEnabled == true
-    /** Below ~15 % the motor only hums: output 1 % maps here, 100 stays 100. Calibration knob. */
-    var floor = 15
     /** One of AdvertisingSetParameters.TX_POWER_*. Lower it to shrink range. Restarts the sets. */
     var txPower = AdvertisingSetParameters.TX_POWER_HIGH
         set(v) {
@@ -114,7 +114,7 @@ class ToyRadio(
         val wait = lastSent + FRAME_MS - now
         if (wait > 0) return schedule(wait)
 
-        val level = scale((wanted().coerceIn(0.0, 1.0) * 100).roundToInt(), floor)
+        val level = scale((wanted().coerceIn(0.0, 1.0) * 100).roundToInt(), floor())
         val cmd = oneShot
         // Keep re-sending a steady level for a while (toy may have missed it), then go quiet until it changes.
         val steady = level == lastLevel && cmd == null

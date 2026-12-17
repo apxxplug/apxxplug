@@ -24,8 +24,8 @@
     <string name="toy_off_help">Off: nothing reaches the toy until you turn it on.</string>
     <string name="owner_off_help">The owner turned this toy off.</string>
     <string name="locked_help">Control handed over: only STOP works here.</string>
-    <string name="power_value">Power %s</string>
-    <string name="tempo_value">Tempo %s</string>
+    <string name="power">Power</string>
+    <string name="tempo">Tempo</string>
     <string name="pad_help">Up and down: power. Left and right: tempo.</string>
     <string name="steady_power">Steady power</string>
     <string name="falling_power">Falling power</string>
@@ -105,7 +105,7 @@
     <string name="range_help">Full reaches a toy inside the body best. Lower it away from home so only a toy right next to the phone reacts.</string>
     <string name="calibration">Calibration</string>
     <string name="start_threshold">Start threshold</string>
-    <string name="start_threshold_help">Below this the motor only hums: 1% maps here, 100% stays 100%.</string>
+    <string name="start_threshold_help">Per toy: below this power its motor only hums, so 1% maps here and 100% stays 100%.</string>
     <string name="intiface_help">For games and other buttplug.io apps. In Intiface Central turn on Device Websocket Server and add a Websocket Device: protocol omobo, address APxxPlug.</string>
     <string name="intiface_address">Intiface address</string>
     <string name="connection">Connection</string>

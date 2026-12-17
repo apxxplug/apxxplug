@@ -52,6 +52,8 @@ class Toy(val id: String, val name: String, val kind: String, val features: List
     var shared = true
     /** Power limit 0..100 for remote control. */
     var cap = 100
+    /** Start threshold 0..50: below it the motor only hums, so output 1 % maps here and 100 stays 100. Differs per toy. */
+    var floor = 15
     /** Last sampled output per feature, 0..1. */
     var out = DoubleArray(features.size); private set
 

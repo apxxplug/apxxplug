@@ -22,13 +22,20 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** H = horizontal slider, V = vertical slider, XY = 2D pad (x = tempo, y = power). */
 enum class PadMode { H, V, XY }
@@ -38,12 +45,15 @@ enum class PadMode { H, V, XY }
  * (service or remote state) except while the finger drives it, and for a moment after, since remote state
  * lags behind the finger. With [sinks] the power axis falls on its own after release (the service does the
  * falling, so it goes on with the screen off): then the ball follows [x], [y] at once.
+ * [steps] > 0 snaps H/V to that many inner stops. Without [grabAtOnce] a H pad waits to see a sideways drag or a tap,
+ * so a page can still scroll over it (settings); the toy pads grab at once.
  */
 @Composable
 fun Pad(
     mode: PadMode, x: Float, y: Float, label: (Float, Float) -> String, onChange: (Float, Float) -> Unit,
     modifier: Modifier = Modifier, enabled: Boolean = true, sinks: Boolean = false,
     onPress: () -> Unit = {}, onRelease: (Float, Float) -> Unit = { _, _ -> },
+    steps: Int = 0, grabAtOnce: Boolean = true,
 ) {
     var held by remember { mutableStateOf(false) }
     var quietUntil by remember { mutableLongStateOf(0L) }
@@ -69,27 +79,47 @@ fun Pad(
     val measurer = rememberTextMeasurer()
     val style = MaterialTheme.typography.bodyLarge
 
-    Canvas(modifier.semantics { contentDescription = text }.pointerInput(mode) {
+    val axis = if (mode == PadMode.H) vx else vy
+    Canvas(modifier.semantics {
+        contentDescription = text
+        if (mode != PadMode.XY) {
+            progressBarRangeInfo = ProgressBarRangeInfo(axis, 0f..1f, steps)
+            if (enabled) setProgress { v -> if (mode == PadMode.H) change(v, vy) else change(vx, v); true }
+        }
+    }.pointerInput(mode, steps, grabAtOnce) {
+        fun snap(v: Float) = if (steps > 0) Math.round(v * (steps + 1)) / (steps + 1f) else v
         fun radius(s: IntSize) = when (mode) { PadMode.H -> s.height / 2f; PadMode.V -> s.width / 2f; PadMode.XY -> 28.dp.toPx() }
         fun move(p: Offset) {
             val r = radius(size)
-            val nx = ((p.x - r) / (size.width - 2 * r)).coerceIn(0f, 1f)
-            val ny = (1 - (p.y - r) / (size.height - 2 * r)).coerceIn(0f, 1f)
-            val before = ((if (mode == PadMode.H) hx else hy) * 10).toInt()
+            val nx = snap(((p.x - r) / (size.width - 2 * r)).coerceIn(0f, 1f))
+            val ny = snap((1 - (p.y - r) / (size.height - 2 * r)).coerceIn(0f, 1f))
+            val ticks = if (steps > 0) steps + 1 else 10 // a tick per stop, or per 10 %
+            val before = ((if (mode == PadMode.H) hx else hy) * ticks).roundToInt()
             if (mode != PadMode.V) hx = nx
             if (mode != PadMode.H) hy = ny
-            if (((if (mode == PadMode.H) hx else hy) * 10).toInt() != before) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            if (((if (mode == PadMode.H) hx else hy) * ticks).roundToInt() != before) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             change(hx, hy)
         }
         awaitEachGesture {
             val down = awaitFirstDown()
             if (!active) return@awaitEachGesture // locked: let the page scroll
-            down.consume()
+            var tap = false
+            if (!grabAtOnce && mode == PadMode.H) {
+                // Up before the slop = tap: jump there. Sideways = drag. Up or down = the page scrolls.
+                while (true) {
+                    val e = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                    if (e.isConsumed) return@awaitEachGesture
+                    if (!e.pressed) { tap = true; break }
+                    val d = e.position - down.position
+                    if (abs(d.y) > viewConfiguration.touchSlop) return@awaitEachGesture
+                    if (abs(d.x) > viewConfiguration.touchSlop) { e.consume(); break }
+                }
+            } else down.consume()
             hx = start.x; hy = start.y
             held = true
             press()
             move(down.position)
-            while (true) {
+            while (!tap) {
                 val e = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                 if (!e.pressed) break
                 e.consume()
@@ -119,10 +149,12 @@ fun Pad(
             if (held) drawCircle(accent.copy(alpha = 0.25f), r * 1.6f, Offset(cx, cy))
         }
         // Label sits on the side away from the ball, so the finger and the ball never hide it.
-        val t = measurer.measure(text, style.copy(color = ink))
+        // Vertical: the narrow track gets name and value on two centered lines.
+        val t = if (mode == PadMode.V) measurer.measure(text, style.copy(color = ink, textAlign = TextAlign.Center), constraints = Constraints.fixedWidth(w.toInt()))
+        else measurer.measure(text, style.copy(color = ink))
         val m = 20.dp.toPx()
         val at = when (mode) {
-            PadMode.V -> Offset((w - t.size.width) / 2, if (cy > h / 2) m else h - m - t.size.height)
+            PadMode.V -> Offset(0f, if (cy > h / 2) m else h - m - t.size.height)
             PadMode.H -> Offset(if (cx > w / 2) m else w - m - t.size.width, (h - t.size.height) / 2)
             PadMode.XY -> Offset(m, if (cy > h / 2) m else h - m - t.size.height)
         }

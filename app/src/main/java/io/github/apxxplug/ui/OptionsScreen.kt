@@ -59,8 +59,8 @@ fun OptionsScreen(ui: Ui) = Page {
     Help(stringResource(R.string.range_help))
 
     Section(stringResource(R.string.calibration))
-    LabeledSlider(stringResource(R.string.start_threshold), "${s.floor}%", s.floor / 50f, { s.setFloor((it * 50).roundToInt()) })
     Help(stringResource(R.string.start_threshold_help))
+    for (t in s.toys) LabeledSlider("${stringResource(R.string.start_threshold)} · ${t.name}", "${t.floor}%", t.floor / 50f, { s.setFloor(t, (it * 50).roundToInt()) }, steps = 49)
 
     Section(stringResource(R.string.intiface))
     Help(stringResource(R.string.intiface_help))

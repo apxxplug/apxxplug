@@ -163,8 +163,13 @@ fun ToyScreen(ui: Ui, t: Target, onBack: (() -> Unit)?) {
     val fallTo: (Int) -> Unit = { v -> t.setLevel(v) }
     val setPower = { v: Float -> t.setLevel((v * 100).roundToInt()) }
     val setTempo = { v: Float -> t.setSpeed(tempoOf(v)) }
-    val powerLabel = stringResource(R.string.power_value)
-    val tempoLabel = stringResource(R.string.tempo_value)
+    val powerName = stringResource(R.string.power)
+    val tempoName = stringResource(R.string.tempo)
+    // Wide pads: name and value on one line. Narrow vertical ones: two lines.
+    val powerH = { v: Float -> "$powerName ${pct(v)}" }
+    val tempoH = { v: Float -> "$tempoName ${spd(v)}" }
+    val powerV = { v: Float -> "$powerName\n${pct(v)}" }
+    val tempoV = { v: Float -> "$tempoName\n${spd(v)}" }
 
     /** A power pad stops the falling ball while held and lets it fall from where the finger left it. */
     @Composable
@@ -199,18 +204,18 @@ fun ToyScreen(ui: Ui, t: Target, onBack: (() -> Unit)?) {
 
         when (mode) {
             0 -> {
-                PowerPad(PadMode.H, power, 0f, { x, _ -> powerLabel.format(pct(x)) }, { x, _ -> setPower(x) }, Modifier.fillMaxWidth().height(68.dp))
-                TempoPad(PadMode.H, tempo, { tempoLabel.format(spd(it)) }, Modifier.fillMaxWidth().height(68.dp))
+                PowerPad(PadMode.H, power, 0f, { x, _ -> powerH(x) }, { x, _ -> setPower(x) }, Modifier.fillMaxWidth().height(68.dp))
+                TempoPad(PadMode.H, tempo, tempoH, Modifier.fillMaxWidth().height(68.dp))
             }
             1 -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(40.dp, Alignment.CenterHorizontally)) {
-                PowerPad(PadMode.V, 0f, power, { _, y -> pct(y) }, { _, y -> setPower(y) }, tall)
-                TempoPad(PadMode.V, tempo, ::spd, tall)
+                PowerPad(PadMode.V, 0f, power, { _, y -> powerV(y) }, { _, y -> setPower(y) }, tall)
+                TempoPad(PadMode.V, tempo, tempoV, tall)
             }
             2 -> {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    PowerPad(PadMode.V, 0f, power, { _, y -> pct(y) }, { _, y -> setPower(y) }, tall)
+                    PowerPad(PadMode.V, 0f, power, { _, y -> powerV(y) }, { _, y -> setPower(y) }, tall)
                 }
-                TempoPad(PadMode.H, tempo, { tempoLabel.format(spd(it)) }, Modifier.fillMaxWidth().height(60.dp))
+                TempoPad(PadMode.H, tempo, tempoH, Modifier.fillMaxWidth().height(68.dp))
             }
             else -> {
                 PowerPad(PadMode.XY, tempo, power, { x, y -> "${pct(y)} · ${spd(x)}" }, { x, y -> setPower(y); setTempo(x) }, Modifier.fillMaxWidth().height(340.dp))

@@ -78,7 +78,6 @@ class ControlService : Service(), RemoteLink.Host {
     var maxControllers = 0; private set
     /** Owner hands over: own controls lock while someone remote or Intiface is in control. STOP stays. */
     var lockWhenControlled = false; private set
-    val floor get() = radio.floor
 
     /** Phone has a network with internet; remote control needs it. */
     var online = true; private set
@@ -101,9 +100,8 @@ class ControlService : Service(), RemoteLink.Host {
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "apxxplug:control")
             .apply { setReferenceCounted(false) }
-        radio = ToyRadio(this, main, { apxx.sample()[0] }, { changed() }, { setOn(apxx, false) })
+        radio = ToyRadio(this, main, { apxx.sample()[0] }, { changed() }, { setOn(apxx, false) }, { apxx.floor })
         radio.txPower = TX_POWERS[txPower]
-        radio.floor = prefs.getInt("floor", 15)
         apxx.driver = radio
         crashRadio = radio
         // A crash must not leave the toy running: put "0" on air, give the stack a moment, then crash as usual.
@@ -299,7 +297,7 @@ class ControlService : Service(), RemoteLink.Host {
 
     // ---- settings ----
 
-    fun setFloor(v: Int) { radio.floor = v.coerceIn(0, 50); prefs.edit { putInt("floor", radio.floor) }; changed() }
+    fun setFloor(t: Toy, v: Int) { t.floor = v.coerceIn(0, 50); prefs.edit { putInt("floor.${t.id}", t.floor) }; t.driver.poke(); changed() }
 
     fun setTxPower(i: Int) {
         txPower = i.coerceIn(0, TX_POWERS.lastIndex)
@@ -494,7 +492,7 @@ class ControlService : Service(), RemoteLink.Host {
         listedPublic = prefs.getBoolean("public", false)
         maxControllers = prefs.getInt("maxControllers", 0)
         lockWhenControlled = prefs.getBoolean("lock", false)
-        for (t in toys) { t.shared = prefs.getBoolean("shared.${t.id}", true); t.cap = prefs.getInt("cap.${t.id}", 100) }
+        for (t in toys) { t.shared = prefs.getBoolean("shared.${t.id}", true); t.cap = prefs.getInt("cap.${t.id}", 100); t.floor = prefs.getInt("floor.${t.id}", 15) }
         customPresets = try {
             val a = JSONArray(prefs.getString("custom", "[]"))
             (0 until a.length()).map { PatternSpec.fromJson(a.getJSONObject(it)) }

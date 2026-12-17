@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,20 +29,18 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.OutlinedSecureTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderState
+import androidx.compose.material3.SecureTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -114,19 +113,15 @@ fun SwitchRow(text: String, checked: Boolean, onChange: (Boolean) -> Unit, enabl
         Switch(checked, onChange, enabled = enabled)
     }
 
-/** Slider with its name and value above it. */
+/** The app's slider: the toy pad's track and ball, name above, value inside. A page scrolls over it. */
 @Composable
 fun LabeledSlider(
     label: String, value: String, fraction: Float, onChange: (Float) -> Unit,
     modifier: Modifier = Modifier, enabled: Boolean = true, steps: Int = 0,
-) = Column(modifier) {
-    Row {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    val state = remember(steps) { SliderState(fraction, steps) }
-    SideEffect { if (!state.isDragging) state.value = fraction } // follow changes from elsewhere, not against the finger
-    Slider(state, { state.value = it; onChange(it) }, enabled = enabled)
+) = Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Text(label, style = MaterialTheme.typography.bodyMedium, color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
+    Pad(PadMode.H, fraction, 0f, { _, _ -> value }, { x, _ -> onChange(x) }, Modifier.fillMaxWidth().height(48.dp), enabled,
+        steps = steps, grabAtOnce = false)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -164,15 +159,22 @@ fun Field(
     value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier,
     singleLine: Boolean = true, enabled: Boolean = true,
     placeholder: String? = null, keyboard: KeyboardType = KeyboardType.Text, trailing: (@Composable () -> Unit)? = null,
-) = OutlinedTextField(
-    value, onChange, modifier.fillMaxWidth(), enabled = enabled, label = { Text(label) }, singleLine = singleLine,
+) = TextField(
+    value, onChange, modifier.fillMaxWidth(), enabled = enabled, label = { Text(label) }, singleLine = singleLine, colors = lineField(),
     placeholder = placeholder?.let { { Text(it) } }, trailingIcon = trailing,
     keyboardOptions = KeyboardOptions(keyboardType = keyboard), minLines = if (singleLine) 1 else 2,
 )
 
 @Composable
 fun PasswordField(state: TextFieldState, label: String) =
-    OutlinedSecureTextField(state, Modifier.fillMaxWidth(), label = { Text(label) })
+    SecureTextField(state, Modifier.fillMaxWidth(), label = { Text(label) }, colors = lineField())
+
+/** Text fields are just a line under the text, no box. */
+@Composable
+fun lineField() = TextFieldDefaults.colors(
+    focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+    disabledContainerColor = Color.Transparent, errorContainerColor = Color.Transparent,
+)
 
 /** Field that saves a moment after typing stops, not on every key. */
 @Composable

@@ -20,8 +20,8 @@
     <string name="toy_off_help">Wyłączona: nic nie dociera do zabawki, dopóki jej nie włączysz.</string>
     <string name="owner_off_help">Właściciel wyłączył tę zabawkę.</string>
     <string name="locked_help">Sterowanie oddane: tutaj działa tylko STOP.</string>
-    <string name="power_value">Moc %s</string>
-    <string name="tempo_value">Tempo %s</string>
+    <string name="power">Moc</string>
+    <string name="tempo">Tempo</string>
     <string name="pad_help">Góra i dół: moc. Lewo i prawo: tempo.</string>
     <string name="steady_power">Moc stała</string>
     <string name="falling_power">Moc opadająca</string>
@@ -101,7 +101,7 @@
     <string name="range_help">Pełny najlepiej sięga do zabawki w ciele. Zmniejsz go poza domem, żeby reagowała tylko zabawka tuż przy telefonie.</string>
     <string name="calibration">Kalibracja</string>
     <string name="start_threshold">Próg startu</string>
-    <string name="start_threshold_help">Poniżej tej mocy silnik tylko buczy: 1% trafia tutaj, 100% zostaje 100%.</string>
+    <string name="start_threshold_help">Dla każdej zabawki: poniżej tej mocy jej silnik tylko buczy, więc 1% trafia tutaj, a 100% zostaje 100%.</string>
     <string name="intiface_help">Dla gier i innych aplikacji buttplug.io. W Intiface Central włącz Device Websocket Server i dodaj Websocket Device: protokół omobo, adres APxxPlug.</string>
     <string name="intiface_address">Adres Intiface</string>
     <string name="connection">Połączenie</string>
