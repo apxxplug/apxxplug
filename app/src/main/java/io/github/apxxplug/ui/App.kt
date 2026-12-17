@@ -25,7 +25,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.TextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -189,9 +188,9 @@ private fun ChatBar(ui: Ui) {
             val say = {
                 if (if (peerChat) s.peer.say(s.name, text) else s.remote.say(s.name, text)) text = ""
             }
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextField(text, { text = it.take(RemoteLink.MAX_CHAT) }, Modifier.weight(1f), enabled = why == null, colors = lineField(),
-                    label = { Text(why ?: stringResource(R.string.message), maxLines = 1, overflow = TextOverflow.Ellipsis) }, singleLine = true,
+            Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                LineField(text, { text = it.take(RemoteLink.MAX_CHAT) }, { Text(why ?: stringResource(R.string.message), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    Modifier.weight(1f), enabled = why == null,
                     keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { say() })) // keep the keyboard up for the next line
                 IconButton(say, enabled = why == null) { Ico(R.drawable.ic_send, stringResource(R.string.send)) }

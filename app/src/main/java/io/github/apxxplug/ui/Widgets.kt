@@ -18,7 +18,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -29,7 +35,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -159,15 +164,36 @@ fun Field(
     value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier,
     singleLine: Boolean = true, enabled: Boolean = true,
     placeholder: String? = null, keyboard: KeyboardType = KeyboardType.Text, trailing: (@Composable () -> Unit)? = null,
-) = TextField(
-    value, onChange, modifier.fillMaxWidth(), enabled = enabled, label = { Text(label) }, singleLine = singleLine, colors = lineField(),
-    placeholder = placeholder?.let { { Text(it) } }, trailingIcon = trailing,
-    keyboardOptions = KeyboardOptions(keyboardType = keyboard), minLines = if (singleLine) 1 else 2,
-)
+) = LineField(value, onChange, { Text(label) }, modifier.fillMaxWidth(), enabled, singleLine, placeholder, trailing,
+    KeyboardOptions(keyboardType = keyboard))
+
+/** Text field drawn as a line under the text: no box, text in line with the page edge. */
+@Composable
+fun LineField(
+    value: String, onChange: (String) -> Unit, label: @Composable () -> Unit, modifier: Modifier = Modifier,
+    enabled: Boolean = true, singleLine: Boolean = true, placeholder: String? = null, trailing: (@Composable () -> Unit)? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default, keyboardActions: KeyboardActions = KeyboardActions.Default,
+) {
+    val source = remember { MutableInteractionSource() }
+    val c = MaterialTheme.colorScheme
+    BasicTextField(
+        value, onChange, modifier.defaultMinSize(minHeight = TextFieldDefaults.MinHeight), enabled = enabled, singleLine = singleLine,
+        minLines = if (singleLine) 1 else 2, keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, interactionSource = source,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = if (enabled) c.onSurface else c.onSurface.copy(alpha = 0.38f)),
+        cursorBrush = SolidColor(c.primary),
+    ) { inner ->
+        TextFieldDefaults.DecorationBox(
+            value, inner, enabled, singleLine, VisualTransformation.None, source,
+            label = label, placeholder = placeholder?.let { { Text(it) } }, trailingIcon = trailing, colors = lineField(),
+            contentPadding = TextFieldDefaults.contentPaddingWithLabel(start = 0.dp, end = 0.dp),
+        )
+    }
+}
 
 @Composable
 fun PasswordField(state: TextFieldState, label: String) =
-    SecureTextField(state, Modifier.fillMaxWidth(), label = { Text(label) }, colors = lineField())
+    SecureTextField(state, Modifier.fillMaxWidth(), label = { Text(label) }, colors = lineField(),
+        contentPadding = TextFieldDefaults.contentPaddingWithLabel(start = 0.dp, end = 0.dp))
 
 /** Text fields are just a line under the text, no box. */
 @Composable
