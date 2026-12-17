@@ -397,6 +397,9 @@ class ControlService : Service(), RemoteLink.Host {
 
     private var roomGen = 0
 
+    /** Sharing starts: shared toys that are off go on (at level 0), so controllers find them ready. Not on "New link". */
+    fun turnOnShared() { if (radio.bluetoothOn) shared.filter { !it.on }.forEach { setOn(it, true) } }
+
     fun stopRemote() {
         roomGen++
         shared.filter { it.source == Source.REMOTE }.forEach(::stopToy)

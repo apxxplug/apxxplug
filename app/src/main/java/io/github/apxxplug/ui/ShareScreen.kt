@@ -62,7 +62,7 @@ fun ShareScreen(ui: Ui) = Page {
     fun newLink() { if (start(true)) ui.act.toast(ui.str(R.string.new_link_done)) }
 
     PageTitle(stringResource(R.string.tab_share))
-    BigButton(stringResource(if (r.wanted) R.string.share_stop else R.string.share_start), { if (r.wanted) s.stopRemote() else start(false) },
+    BigButton(stringResource(if (r.wanted) R.string.share_stop else R.string.share_start), { if (r.wanted) s.stopRemote() else if (start(false)) s.turnOnShared() },
         icon = R.drawable.ic_share)
     Help(when {
         !r.wanted -> stringResource(R.string.share_help)
