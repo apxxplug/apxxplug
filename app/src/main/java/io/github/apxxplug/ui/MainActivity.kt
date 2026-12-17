@@ -66,11 +66,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private var bound = false
+    /** Bound right now. [service] stays for the screens while stopped, but it may be gone (quit from the notification): no work for it then. */
+    private var connected = false
+    private val live get() = service?.takeIf { connected }
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             val s = (binder as ControlService.LocalBinder).service
             s.listener = ::scheduleRender; s.onQuit = ::finish
             service = s
+            connected = true
             showTab(tab)
             pendingLink?.let { (l, pw) -> pendingLink = null; join(l, pw) }
             render()
@@ -78,6 +82,7 @@ class MainActivity : ComponentActivity() {
 
         override fun onServiceDisconnected(name: ComponentName) {
             service = null
+            connected = false
         }
     }
 
@@ -125,6 +130,7 @@ class MainActivity : ComponentActivity() {
         }
         if (bound) unbindService(connection) // also when stopped before the service connected
         bound = false
+        connected = false // a link opened from now on waits for the next bind
         super.onStop()
     }
 
@@ -185,7 +191,7 @@ class MainActivity : ComponentActivity() {
     fun showTab(i: Int) {
         tab = i
         settings.tab = i
-        val s = service ?: return
+        val s = live ?: return
         val p = s.guest
         if (i == TAB_CONTROL && !p.wanted) p.browse(s.settings.brokers)
         if (i != TAB_CONTROL && p.wanted && !p.joining) p.stop()
@@ -212,7 +218,7 @@ class MainActivity : ComponentActivity() {
 
     /** Joins at once with a key; a password room asks for the password first. */
     fun join(l: Link, password: String?) {
-        val s = service ?: run { pendingLink = l to password; return }
+        val s = live ?: run { pendingLink = l to password; return }
         if (l.key == null && password.isNullOrEmpty()) { askPassword = l; return }
         askPassword = null
         s.fall.cancel(null) // a ball still falling for the last room must not send to this one

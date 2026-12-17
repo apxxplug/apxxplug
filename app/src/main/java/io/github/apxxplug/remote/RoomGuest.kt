@@ -140,6 +140,9 @@ class RoomGuest(private val ctx: Context, private val main: Handler, private val
         changed()
     }
 
+    /** The network is back: reconnect now. */
+    fun retryNow() { socket?.retryNow() }
+
     fun toyState(id: String) = state?.toys?.firstOrNull { it.id == id }
     fun nameOf(id: String) = state?.ctl?.firstOrNull { it.id == id }?.name
     /** Some toy plays here: the screen redraws its level often. */

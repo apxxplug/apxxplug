@@ -75,6 +75,8 @@ class ControlService : Service(), RoomHost.Toys {
     private var quitAt = 0L
     private var wakeAt = 0L
     private var roomGen = 0
+    /** Destroyed: late callbacks must not take a wake lock. */
+    private var dead = false
 
     override fun onCreate() {
         super.onCreate()
@@ -125,6 +127,16 @@ class ControlService : Service(), RoomHost.Toys {
     }
 
     override fun onBind(intent: Intent) = LocalBinder()
+
+    /**
+     * Swiped away from recents. A room or Intiface goes on in the background, that is what the notification is for.
+     * Without one the user is done: STOP everything and quit now, so "0" is on air before a phone maker's task killer
+     * may end the process right after this call.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!intiface.wanted && !host.wanted && !guest.joining) quit()
+        super.onTaskRemoved(rootIntent)
+    }
 
     fun toy(id: String) = toys.firstOrNull { it.id == id }
 
@@ -200,7 +212,10 @@ class ControlService : Service(), RoomHost.Toys {
     private val netCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
             val now = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            if (now != online) { online = now; changed() }
+            if (now == online) return
+            online = now
+            if (now) { host.retryNow(); guest.retryNow(); intiface.retryNow() } // back online: no waiting out the backoff
+            changed()
         }
         override fun onLost(network: Network) { online = false; changed() }
     }
@@ -384,6 +399,7 @@ class ControlService : Service(), RoomHost.Toys {
     }
 
     private fun changed() {
+        if (dead) return
         // Keep CPU awake only while something moves or a link may send: else let the phone sleep.
         val busy = intiface.wanted || host.wanted || guest.wanted || toys.any { it.percent > 0 || it.level > 0 }
         // Timeout only as a safety net: renewed every hour while busy, so long sessions keep it.
@@ -415,6 +431,7 @@ class ControlService : Service(), RoomHost.Toys {
     }
 
     override fun onDestroy() {
+        dead = true
         roomGen++ // a room still being made (PBKDF2 thread) must not start on a dead service
         main.removeCallbacksAndMessages(null)
         try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(netCallback) } catch (_: Exception) {}

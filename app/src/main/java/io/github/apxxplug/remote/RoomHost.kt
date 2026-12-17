@@ -134,6 +134,9 @@ class RoomHost(private val ctx: Context, private val main: Handler, private val 
         return true
     }
 
+    /** The network is back: reconnect now. */
+    fun retryNow() = sockets.forEach { it.first.retryNow() }
+
     /** Info within a second, not on every fader step. */
     fun infoChanged() = infoSoon.ask()
 

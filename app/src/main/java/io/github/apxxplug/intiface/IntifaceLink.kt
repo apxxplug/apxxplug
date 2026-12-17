@@ -57,6 +57,15 @@ class IntifaceLink(
         setState(false, ctx.getString(R.string.st_disconnected))
     }
 
+    /** The network is back: connect again now instead of waiting out the backoff. */
+    fun retryNow() {
+        if (!wanted || connected) return
+        main.removeCallbacks(reconnect)
+        ws?.cancel(); ws = null
+        backoff.reset()
+        open()
+    }
+
     private fun open() {
         if (!wanted) return
         setState(false, ctx.getString(R.string.st_connecting, url))

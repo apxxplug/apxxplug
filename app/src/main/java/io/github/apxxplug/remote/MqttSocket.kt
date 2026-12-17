@@ -50,6 +50,15 @@ class MqttSocket(
     /** Leave this server now (the owner went silent on it): the backoff rule picks this one again or the next. */
     fun retry(why: String) { ws?.let { fail(it, why) } }
 
+    /** The network is back: a socket that is not up connects again now, with a fresh backoff. */
+    fun retryNow() {
+        if (!wanted || up) return
+        main.removeCallbacks(reconnect); main.removeCallbacks(noAck)
+        ws?.cancel(); ws = null // its late callbacks no longer match
+        backoff.reset()
+        open()
+    }
+
     fun close() {
         wanted = false
         main.removeCallbacks(reconnect); main.removeCallbacks(noAck); main.removeCallbacks(ping)
