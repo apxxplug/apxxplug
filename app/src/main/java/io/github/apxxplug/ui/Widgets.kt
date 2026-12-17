@@ -46,7 +46,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,10 +61,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.apxxplug.R
 import io.github.apxxplug.remote.Names
+import io.github.apxxplug.remote.Wire
 import kotlinx.coroutines.delay
 
 // Spacing scale: 4 / 8 / 12 / 16 / 24 dp. Pages: 16 dp sides, 12 dp between items, sections 24 dp apart.
@@ -84,8 +88,8 @@ fun Section(text: String) =
 
 /** One sentence under the control it explains. */
 @Composable
-fun Help(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) =
-    Text(text, modifier, color = color, style = MaterialTheme.typography.bodySmall)
+fun Help(text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign: TextAlign? = null) =
+    Text(text, modifier, color = color, style = MaterialTheme.typography.bodySmall, textAlign = textAlign)
 
 @Composable
 fun Ico(@DrawableRes id: Int, description: String?, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) =
@@ -204,13 +208,21 @@ fun lineField() = TextFieldDefaults.colors(
     disabledContainerColor = Color.Transparent, errorContainerColor = Color.Transparent,
 )
 
-/** Field that saves a moment after typing stops, not on every key. [trailing] gets a setter for the text. */
+/**
+ * Field that saves a moment after typing stops, not on every key, and when it leaves the screen sooner.
+ * [trailing] gets a setter for the text. [max] = most characters, with a counter under the field.
+ */
 @Composable
 fun SavedField(saved: String, save: (String) -> Unit, label: String, singleLine: Boolean = true, placeholder: String? = null,
-               trailing: (@Composable (set: (String) -> Unit) -> Unit)? = null) {
+               max: Int? = null, trailing: (@Composable (set: (String) -> Unit) -> Unit)? = null) {
     var text by rememberSaveable { mutableStateOf(saved) }
-    LaunchedEffect(text) { delay(700); if (text != saved) save(text) }
-    Field(text, { text = it }, label, singleLine = singleLine, placeholder = placeholder, trailing = trailing?.let { t -> { t { text = it } } })
+    val last by rememberUpdatedState(saved)
+    val store by rememberUpdatedState(save)
+    LaunchedEffect(text) { delay(700); if (text != last) store(text) }
+    DisposableEffect(Unit) { onDispose { if (text != last) store(text) } }
+    Field(text, { text = if (max != null) Wire.cut(it, max) else it }, label, singleLine = singleLine, placeholder = placeholder,
+        trailing = trailing?.let { t -> { t { text = it } } })
+    if (max != null) Help("${text.codePointCount(0, text.length)} / $max", Modifier.fillMaxWidth(), textAlign = TextAlign.End)
 }
 
 /** "Your name", with a dice inside the field for a random one. */

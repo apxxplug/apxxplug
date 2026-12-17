@@ -37,6 +37,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import io.github.apxxplug.R
+import io.github.apxxplug.remote.Wire
 import kotlin.math.roundToInt
 
 /** Room id and ciphertext are public on the broker, so a short password falls to offline guessing. */
@@ -86,7 +87,8 @@ fun ShareScreen(ui: Ui) = Page {
     }
 
     NameField(ui)
-    SavedField(set.description, s::setDescription, stringResource(R.string.description), singleLine = false)
+    SavedField(set.description, s::setDescription, stringResource(R.string.description), singleLine = false, max = Wire.MAX_DESC)
+    if (r.wanted && set.listedPublic && r.descDropped) Help(stringResource(R.string.desc_not_listed), color = MaterialTheme.colorScheme.error)
 
     Section(stringResource(R.string.shared_toys))
     for (t in s.toys) {
@@ -108,8 +110,10 @@ fun ShareScreen(ui: Ui) = Page {
     })
     Help(stringResource(R.string.public_list_help))
     if (set.listedPublic && set.brokers.isNotEmpty() && !set.alsoAnnounce) Help(stringResource(R.string.own_servers_only), color = MaterialTheme.colorScheme.error)
-    LabeledSlider(stringResource(R.string.people_at_once), if (set.maxControllers == 0) stringResource(R.string.no_limit) else "${set.maxControllers}",
-        set.maxControllers / 10f, { s.setMaxControllers((it * 10).roundToInt()) }, steps = 9)
+    // 1..10, and at the end 0 = as many as the protocol takes.
+    val most = set.maxControllers == 0
+    LabeledSlider(stringResource(R.string.people_at_once), if (most) stringResource(R.string.people_max, Wire.MAX_CTL) else "${set.maxControllers}",
+        if (most) 1f else (set.maxControllers - 1) / 10f, { s.setMaxControllers((it * 10).roundToInt().let { p -> if (p == 10) 0 else p + 1 }) }, steps = 9)
     SwitchRow(stringResource(R.string.lock_label), set.lockWhenControlled, s::setLock)
     Help(stringResource(R.string.lock_help))
 

@@ -34,6 +34,8 @@ class RoomHost(private val ctx: Context, private val main: Handler, private val 
     val status get() = if (connected) "" else sockets.firstOrNull { it.second }?.first?.status ?: ""
     val guests get() = table.present
     fun nameOf(id: String?) = id?.let { table.present(it)?.name }
+    /** The list entry went out without the description: with it, it was over the size viewers take. */
+    var descDropped = false; private set
 
     private var signer: Signer? = null
     private var ownServers = listOf<String>()
@@ -283,7 +285,9 @@ class RoomHost(private val ctx: Context, private val main: Handler, private val 
         val info = toys.info()
         val at = unixNow()
         fun body(desc: String) = Wire.signed(s, r.listTopic, Wire.entry(r, ownerName(), desc, at, ownServers))
-        return body(info.optString("desc")).takeIf { it.size <= Wire.MAX_LIST_MESSAGE } ?: body("").takeIf { it.size <= Wire.MAX_LIST_MESSAGE }
+        val full = body(info.optString("desc")).takeIf { it.size <= Wire.MAX_LIST_MESSAGE }
+        if (descDropped != (full == null)) { descDropped = full == null; changed() }
+        return full ?: body("").takeIf { it.size <= Wire.MAX_LIST_MESSAGE }
     }
 
     private fun publishEntry() {

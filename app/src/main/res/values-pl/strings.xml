@@ -60,6 +60,7 @@
     <string name="your_name">Twoja nazwa</string>
     <string name="random_name">Losowa nazwa</string>
     <string name="description">Opis</string>
+    <string name="desc_not_listed">Za długi na publiczną listę z Twoimi serwerami: pokazuje się bez opisu. Skróć go.</string>
     <string name="shared_toys">Udostępnione zabawki</string>
     <string name="power_limit">Limit mocy</string>
     <string name="access">Dostęp</string>
@@ -72,7 +73,7 @@
     <string name="public_list_help">Każdy, kto otworzy listę, widzi Twoją nazwę i opis i może sterować w granicach limitu mocy.</string>
     <string name="own_servers_only">Na liście widzą Cię tylko osoby na Twoich serwerach MQTT. Włącz „Ogłaszaj też na domyślnych serwerach” w Opcjach.</string>
     <string name="people_at_once">Osoby naraz</string>
-    <string name="no_limit">Bez limitu</string>
+    <string name="people_max">%d (najwięcej)</string>
     <string name="lock_label">Blokuj własne sterowanie, gdy sterują inni</string>
     <string name="lock_help">Gdy ktoś jest w Twoim pokoju albo steruje Intiface, na tym telefonie działa tylko STOP.</string>
     <string name="unlist_title">Utworzyć nowy link?</string>

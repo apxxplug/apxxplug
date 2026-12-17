@@ -64,6 +64,7 @@
     <string name="your_name">Your name</string>
     <string name="random_name">Random name</string>
     <string name="description">Description</string>
+    <string name="desc_not_listed">Too long for the public list with your servers: it shows no description. Shorten it.</string>
     <string name="shared_toys">Shared toys</string>
     <string name="power_limit">Power limit</string>
     <string name="access">Access</string>
@@ -76,7 +77,7 @@
     <string name="public_list_help">Anyone who opens the list sees your name and description and can control within the power limit.</string>
     <string name="own_servers_only">Only people on your MQTT servers see you on the list. Turn on “Also announce on default servers” in Options.</string>
     <string name="people_at_once">People at once</string>
-    <string name="no_limit">No limit</string>
+    <string name="people_max">%d (most)</string>
     <string name="lock_label">Lock own controls while others control</string>
     <string name="lock_help">While someone is in your room or Intiface controls, only STOP works on this phone.</string>
     <string name="unlist_title">Make a new link?</string>
