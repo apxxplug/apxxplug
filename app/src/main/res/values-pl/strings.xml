@@ -13,7 +13,6 @@
     <string name="chat_joined">%s dołącza</string>
     <string name="chat_left">%s wychodzi</string>
     <string name="controlled_by">Steruje: %s</string>
-    <string name="who_you">Ty</string>
     <string name="you_control">Sterujesz Ty</string>
     <string name="intiface_controls">Steruje Intiface</string>
     <string name="owner_controls">Steruje właściciel</string>

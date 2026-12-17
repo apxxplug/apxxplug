@@ -171,8 +171,9 @@ private fun ChatBar(ui: Ui) {
             Row(Modifier.fillMaxWidth().clickable { open = !open; if (!open) focus.clearFocus() }.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Ico(R.drawable.ic_chat, null)
+                // Own lines bare: others always carry "name: ", so no nick passes for you.
                 val last = chat.lines.lastOrNull()
-                Text(last?.let { if (it.event != null) eventText(ui, it) else "${if (it.mine) ui.str(R.string.who_you) else it.name}: ${it.text}" } ?: stringResource(R.string.chat),
+                Text(last?.let { if (it.event != null) eventText(ui, it) else if (it.mine) it.text else "${it.name}: ${it.text}" } ?: stringResource(R.string.chat),
                     Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                 if (unread > 0) Badge { Text("$unread") }
                 Ico(R.drawable.ic_expand, null, modifier = Modifier.rotate(if (open) 0f else 180f))
