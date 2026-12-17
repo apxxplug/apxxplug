@@ -199,7 +199,7 @@ Toy commands carry `toy` (an id from info); unknown or unshared ids are ignored.
 The high level path (level × pattern × tempo) is what the app and the page use; `out` gives a controller, or a buttplug client bridged through one,
 full control of every feature. Values outside the feature's range are clamped; unknown indexes and non-numbers are skipped.
 
-When the last controller is gone while remote control is active, or the owner restarts the room (new servers, public list), the owner's app stops the toy.
+When a controller leaves (`bye` or silence), the owner's app stops every toy that controller was driving. When the last controller is gone while remote control is active, or the owner restarts the room (new servers, public list), it stops all remotely driven toys. Commands with a `ts` older than the start of the room run are dropped, so a recording from an earlier run cannot be replayed.
 
 ### Chat
 

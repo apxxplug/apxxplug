@@ -435,6 +435,10 @@ class ControlService : Service(), RemoteLink.Host {
         shared.filter { it.source == Source.REMOTE }.forEach(::stopToy)
     }
 
+    override fun onControllerLeft(id: String) {
+        shared.filter { it.source == Source.REMOTE && it.by == id }.forEach(::stopToy)
+    }
+
     // ---- Intiface: drives the AP81 ----
 
     private fun onIntifaceLevel(value: Int) {

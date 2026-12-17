@@ -58,6 +58,8 @@ class RemoteLink(
         fun listing(): JSONObject?
         /** Nobody has been sending for a while while remote was in control. */
         fun onControllersGone()
+        /** One controller left (bye or timeout): what it set must not keep running for the others. */
+        fun onControllerLeft(id: String)
         /** 0 = no limit. */
         fun maxControllers(): Int
     }
@@ -86,6 +88,8 @@ class RemoteLink(
     private var brokers = DEFAULT_BROKERS
     private val lastSeq = HashMap<String, Long>()
     private val lastSeen = LinkedHashMap<String, Long>()
+    /** Commands sealed before the room started are replays from an earlier run (lastSeq is memory only). */
+    private var startedAt = 0L
     private val chatAt = HashMap<String, Long>()
     /** Chat name each controller last gave, for its join and leave lines. */
     private val names = HashMap<String, String>()
@@ -127,6 +131,7 @@ class RemoteLink(
         stop()
         this.room = room
         this.brokers = brokers
+        startedAt = System.currentTimeMillis()
         wanted = true
         conns = brokers.map { Conn(it, true) } + (announce - brokers.toSet()).map { Conn(it, false) }
         conns.forEach { it.open() }
@@ -176,7 +181,7 @@ class RemoteLink(
         changed()
     }
 
-    private fun left(id: String) = relay(id, names.remove(id) ?: "?", "", ChatLine.LEAVE)
+    private fun left(id: String) { host.onControllerLeft(id); relay(id, names.remove(id) ?: "?", "", ChatLine.LEAVE) }
 
     /** Settings changed: info (and state) within a second, not on every fader step. */
     fun infoChanged() = infoSoon.ask()
@@ -345,6 +350,7 @@ class RemoteLink(
         // Before the time check: a controller with a wrong clock learns ours from the state we send.
         if (cmd.optBoolean("want")) answerRoom.ask()
         if (kotlin.math.abs(System.currentTimeMillis() - ts) > MAX_SKEW_MS) return // stale or replayed later
+        if (ts < startedAt) return // recorded before this room run (controllers set ts by our clock, from the state)
         if (seq <= (lastSeq[id] ?: -1)) return // replay
         lastSeq[id] = seq
         if (lastSeq.size > 500) lastSeq.keys.firstOrNull { it !in lastSeen }?.let(lastSeq::remove) // every join is a new id

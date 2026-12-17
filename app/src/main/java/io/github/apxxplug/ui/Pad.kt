@@ -87,7 +87,11 @@ fun Pad(
         contentDescription = text
         if (mode != PadMode.XY) {
             progressBarRangeInfo = ProgressBarRangeInfo(axis, 0f..1f, steps)
-            if (enabled) setProgress { v -> if (mode == PadMode.H) change(v, vy) else change(vx, v); true }
+            if (enabled) setProgress { raw ->
+                val v = if (steps > 0) Math.round(raw * (steps + 1)) / (steps + 1f) else raw
+                press() // a power pad: stop the falling ball first, like a finger
+                if (mode == PadMode.H) change(v, vy) else change(vx, v); true
+            }
         }
     }.pointerInput(mode, steps, grabAtOnce) {
         fun snap(v: Float) = if (steps > 0) Math.round(v * (steps + 1)) / (steps + 1f) else v
