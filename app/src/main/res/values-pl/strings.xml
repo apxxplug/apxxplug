@@ -14,7 +14,9 @@
     <string name="chat_left">%s wychodzi</string>
     <string name="controlled_by">Steruje: %s</string>
     <string name="who_you">Ty</string>
-    <string name="who_owner">Właściciel</string>
+    <string name="you_control">Sterujesz Ty</string>
+    <string name="intiface_controls">Steruje Intiface</string>
+    <string name="owner_controls">Steruje właściciel</string>
     <string name="who_someone">Ktoś inny</string>
     <string name="limit_value">Limit mocy %d%%</string>
     <string name="toy_off_help">Wyłączona: nic nie dociera do zabawki, dopóki jej nie włączysz.</string>

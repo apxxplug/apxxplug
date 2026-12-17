@@ -18,7 +18,9 @@
     <string name="chat_left">%s left</string>
     <string name="controlled_by">Controlled by: %s</string>
     <string name="who_you">You</string>
-    <string name="who_owner">Owner</string>
+    <string name="you_control">You control it</string>
+    <string name="intiface_controls">Intiface controls it</string>
+    <string name="owner_controls">The owner controls it</string>
     <string name="who_someone">Someone else</string>
     <string name="limit_value">Power limit %d%%</string>
     <string name="toy_off_help">Off: nothing reaches the toy until you turn it on.</string>

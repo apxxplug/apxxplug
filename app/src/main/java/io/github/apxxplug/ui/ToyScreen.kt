@@ -53,7 +53,7 @@ interface Target {
     val pattern: PatternSpec?
     val presets: List<PatternSpec>
     val percent: Int
-    /** Who controls it now, for the chip. */
+    /** Who controls it now, as a whole line: "You're in control" is its own phrase, so a person named "You" never looks like you. */
     val who: String
     /** Null when the controls may be used, else why not. */
     val blocked: String?
@@ -78,9 +78,9 @@ class OwnTarget(private val ui: Ui, private val toy: Toy) : Target {
     override val presets get() = s.presets
     override val percent get() = toy.percent
     override val who get() = when (toy.source) {
-        Source.LOCAL -> ui.str(R.string.who_you)
-        Source.INTIFACE -> ui.str(R.string.intiface)
-        Source.REMOTE -> s.remote.chat.nameOf(toy.by) ?: ui.str(R.string.who_someone)
+        Source.LOCAL -> ui.str(R.string.you_control)
+        Source.INTIFACE -> ui.str(R.string.intiface_controls)
+        Source.REMOTE -> ui.str(R.string.controlled_by, s.remote.chat.nameOf(toy.by) ?: ui.str(R.string.who_someone))
     }
     override val blocked get() = when {
         !toy.on -> ui.str(R.string.toy_off_help)
@@ -113,9 +113,9 @@ class RoomTarget(private val ui: Ui, private val id: String, info: JSONObject) :
     override val percent get() = st?.optJSONArray("out")?.let { a -> (0 until a.length()).maxOfOrNull { abs(a.optDouble(it, 0.0)) } }
         ?.let { (it * 100).roundToInt() } ?: 0
     override val who get() = when (st?.optString("source")) {
-        "intiface" -> ui.str(R.string.intiface)
-        "remote" -> st.optString("by").let { if (it == p.id) ui.str(R.string.who_you) else p.chat.nameOf(it) ?: ui.str(R.string.who_someone) }
-        else -> ui.str(R.string.who_owner)
+        "intiface" -> ui.str(R.string.intiface_controls)
+        "remote" -> st.optString("by").let { if (it == p.id) ui.str(R.string.you_control) else ui.str(R.string.controlled_by, p.chat.nameOf(it) ?: ui.str(R.string.who_someone)) }
+        else -> ui.str(R.string.owner_controls)
     }
     override val blocked get() = p.problem() ?: if (!on) ui.str(R.string.owner_off_help) else null
     override val limit = info.optInt("cap", 100).takeIf { it < 100 }
@@ -196,7 +196,7 @@ fun ToyScreen(ui: Ui, t: Target, onBack: (() -> Unit)?) {
         BigButton(stringResource(if (turnOn) R.string.turn_on else R.string.stop), { s.cancelFall(t.own); t.stop() }, Modifier.height(72.dp),
             danger = !turnOn, enabled = t.own != null || s.peer.problem() == null)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill(stringResource(R.string.controlled_by, t.who))
+            Pill(t.who)
             t.limit?.let { Pill(stringResource(R.string.limit_value, it)) }
         }
         t.blocked?.let { Help(it, color = MaterialTheme.colorScheme.error) }

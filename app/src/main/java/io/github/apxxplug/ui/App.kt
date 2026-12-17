@@ -116,7 +116,7 @@ private fun ToysScreen(ui: Ui) = Page {
         val status = when {
             !t.on -> stringResource(R.string.off)
             t.driver.error != null -> t.driver.error!!
-            t.source != Source.LOCAL -> stringResource(R.string.controlled_by, OwnTarget(ui, t).who) + " · ${t.percent}%"
+            t.source != Source.LOCAL -> OwnTarget(ui, t).who + " · ${t.percent}%"
             t.percent > 0 -> stringResource(R.string.sending, t.percent)
             else -> stringResource(R.string.ready)
         }
