@@ -38,12 +38,14 @@ class ToyRadio(
     private val btOff: () -> Unit,
     /** The toy's start threshold, [Toy.floor]. */
     private val floor: () -> Int,
-) : ToyDriver {
+) {
     private val adapter = appContext.getSystemService(BluetoothManager::class.java)?.adapter
 
-    override var error: String? = null; private set
+    /** Why the toy gets nothing, null when fine. */
+    var error: String? = null; private set
     private var advertising = false
-    override val active get() = advertising
+    /** Sending to the toy right now. */
+    val active get() = advertising
     /** Since when a "0" frame is fully on air, 0 = not yet (or a level went out after it). */
     private var zeroOnAirSince = 0L
     val bluetoothOn get() = adapter?.isEnabled == true
@@ -54,6 +56,9 @@ class ToyRadio(
             field = v
             if (running) { stopSets(); poke() } // sets pick up the new power when they restart
         }
+
+    /** The steps of one frame, see [transmit]. */
+    private enum class Step { IDLE, PAUSE, WRITE, RESUME }
 
     private val sets = arrayOfNulls<AdvertisingSet>(SETS)
     /** Bumped when all sets are dropped; callbacks of an older generation are ignored. */
@@ -73,7 +78,8 @@ class ToyRadio(
     private val pumpRunnable = Runnable { pump() }
     private var offAt = 0L
 
-    override fun setOn(on: Boolean) {
+    /** On: send the wanted level. Off: make sure 0 arrived, then go quiet. */
+    fun setOn(on: Boolean) {
         main.removeCallbacks(goQuiet)
         if (!on) { offAt = SystemClock.elapsedRealtime(); goQuiet.run(); return }
         if (running) return
@@ -99,7 +105,7 @@ class ToyRadio(
     }
 
     /** Call when the wanted level may have changed: sends now if the frame gap allows. */
-    override fun poke() {
+    fun poke() {
         if (running) pump()
     }
 
@@ -125,7 +131,7 @@ class ToyRadio(
 
         counter = (counter + 1) and 0xFF
         val payload = if (cmd != null) Protocol.payload(Protocol.BROADCAST, counter, cmd)
-        else Protocol.vibrate(level, counter = counter)
+        else Protocol.vibrate(level, counter)
         if (cmd == null) { lastLevel = level; if (level != 0) zeroOnAirSince = 0 }
         val gap = if (lastSent == 0L) 0 else now - lastSent
         lastSent = now
@@ -158,7 +164,7 @@ class ToyRadio(
         missing = if (lastStartAt == 0L || now - lastStartAt > RETRY_MS) (0 until SETS).filter { sets[it] == null && !starting[it] } else emptyList()
         if (missing.isNotEmpty()) lastStartAt = now
         this.advertiser = advertiser
-        step = PAUSE
+        step = Step.PAUSE
         next()
     }
 
@@ -167,24 +173,25 @@ class ToyRadio(
     private var missing = emptyList<Int>()
     private val rejected = mutableSetOf<AdvertisingSet>()
     private var advertiser: BluetoothLeAdvertiser? = null
-    private var step = IDLE
+    private var step = Step.IDLE
 
     /** Runs the next step of [transmit]; skips steps with nothing to do. */
     private fun next() {
-        while (pendingCallbacks == 0 && step != IDLE) {
+        while (pendingCallbacks == 0 && step != Step.IDLE) {
             when (step) {
-                PAUSE -> { step = WRITE; live.forEach { s -> call { s.enableAdvertising(false, 0, 0) } } }
-                WRITE -> {
-                    step = RESUME
+                Step.PAUSE -> { step = Step.WRITE; live.forEach { s -> call { s.enableAdvertising(false, 0, 0) } } }
+                Step.WRITE -> {
+                    step = Step.RESUME
                     live.forEach { s -> call { s.setAdvertisingData(frame) } }
                     missing.forEach { i -> call { advertiser?.startAdvertisingSet(params, frame, null, null, null, callbacks[i]); starting[i] = true } }
                 }
-                RESUME -> { step = IDLE; live.filter { it !in rejected }.forEach { s -> call { s.enableAdvertising(true, 0, 0) } } }
+                Step.RESUME -> { step = Step.IDLE; live.filter { it !in rejected }.forEach { s -> call { s.enableAdvertising(true, 0, 0) } } }
+                Step.IDLE -> {}
             }
         }
-        if (step == IDLE && pendingCallbacks == 0 && lastLevel == 0 && zeroOnAirSince == 0L && sets.any { it != null })
+        if (step == Step.IDLE && pendingCallbacks == 0 && lastLevel == 0 && zeroOnAirSince == 0L && sets.any { it != null })
             zeroOnAirSince = SystemClock.elapsedRealtime()
-        if (step == IDLE && pendingCallbacks == 0 && Log.isLoggable(TAG, Log.DEBUG))
+        if (step == Step.IDLE && pendingCallbacks == 0 && Log.isLoggable(TAG, Log.DEBUG))
             Log.d(TAG, "frame on ${sets.count { it != null }} sets after ${SystemClock.elapsedRealtime() - busySince}ms")
     }
 
@@ -264,7 +271,7 @@ class ToyRadio(
         callbacks = Array(SETS) { SetCallback(it, gen) }
         pendingCallbacks = 0
         lastStartAt = 0
-        step = IDLE
+        step = Step.IDLE
         advertising = false
     }
 
@@ -277,7 +284,7 @@ class ToyRadio(
         val live = sets.filterNotNull()
         if (live.isEmpty()) return
         counter = (counter + 1) and 0xFF
-        val zero = AdvertiseData.Builder().addManufacturerData(Protocol.COMPANY_ID, Protocol.vibrate(0, counter = counter)).build()
+        val zero = AdvertiseData.Builder().addManufacturerData(Protocol.COMPANY_ID, Protocol.vibrate(0, counter)).build()
         try {
             live.drop(1).forEach { it.enableAdvertising(false, 0, 0) }
             live[0].setAdvertisingData(zero)
@@ -313,7 +320,8 @@ class ToyRadio(
         if (adapter?.isEnabled != true) error = appContext.getString(R.string.radio_bt_off)
     }
 
-    override fun release() {
+    /** Service ends: 0 out, everything released. */
+    fun release() {
         try { appContext.unregisterReceiver(stateReceiver) } catch (_: Exception) {}
         main.removeCallbacks(goQuiet)
         if (!running) return
@@ -337,10 +345,6 @@ class ToyRadio(
          * they stay in step. Phones offer 10-16, system needs a few.
          */
         const val SETS = 3
-        private const val IDLE = 0
-        private const val PAUSE = 1
-        private const val WRITE = 2
-        private const val RESUME = 3
         /**
          * Gap between frames. Tuned on AP81 against Android's fixed 100 ms advertising interval: below the
          * interval every frame gets exactly the fresh packets of the resume step; 100 ms and up mixes in

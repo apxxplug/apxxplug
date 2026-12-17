@@ -29,18 +29,19 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.apxxplug.R
-import io.github.apxxplug.remote.RemoteClient
+import io.github.apxxplug.remote.Link
+import io.github.apxxplug.remote.Wire
 
 @Composable
 fun ControlScreen(ui: Ui) = Page {
-    if (ui.s.peer.joining) Room(ui) else Lobby(ui)
+    if (ui.s.guest.joining) Room(ui) else Lobby(ui)
     ui.act.askPassword?.let { PasswordDialog(ui, it) }
 }
 
 @Composable
 private fun Lobby(ui: Ui) {
     val s = ui.s
-    val p = s.peer
+    val p = s.guest
     PageTitle(stringResource(R.string.tab_control))
     NameField(ui)
     BigButton(stringResource(R.string.scan_qr), ui.act::scan, icon = R.drawable.ic_qr)
@@ -50,7 +51,7 @@ private fun Lobby(ui: Ui) {
         Field(link, { link = it }, stringResource(R.string.link))
         PasswordField(password, stringResource(R.string.password_if_set))
         TonalButton(stringResource(R.string.connect), {
-            val l = RemoteClient.parseLink(link)
+            val l = Wire.parseLink(link)
             if (l == null) ui.act.toast(ui.str(R.string.not_link)) else ui.act.join(l, password.text.toString())
         }, Modifier.fillMaxWidth())
     }
@@ -66,12 +67,13 @@ private fun Lobby(ui: Ui) {
         all.isEmpty() -> stringResource(R.string.list_empty)
         else -> pluralStringResource(R.plurals.list_n, all.size, all.size)
     })
-    for (l in rooms) Card({ ui.act.join(RemoteClient.Link(l.room, l.key, l.brokers.ifEmpty { s.brokers }, l.check), null) }, Modifier.fillMaxWidth(),
+    // An entry without own servers was found on ours (or the defaults): join it there.
+    for (l in rooms) Card({ ui.act.join(l.link.copy(brokers = l.link.brokers.ifEmpty { s.settings.brokers }), null) }, Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(l.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (l.key == null) Ico(R.drawable.ic_lock, stringResource(R.string.password_needed), Modifier.size(18.dp))
+                if (l.link.key == null) Ico(R.drawable.ic_lock, stringResource(R.string.password_needed), Modifier.size(18.dp))
             }
             if (l.desc.isNotBlank()) Text(l.desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -82,38 +84,40 @@ private fun Lobby(ui: Ui) {
 @Composable
 private fun Room(ui: Ui) {
     val s = ui.s
-    val p = s.peer
+    val p = s.guest
     val info = p.info
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    val toys = p.toys
-    val open = toys.singleOrNull() ?: toys.firstOrNull { it.optString("id") == selected }
+    val toys = info?.toys ?: emptyList()
+    val open = toys.singleOrNull() ?: toys.firstOrNull { it.id == selected }
+    val problem = p.problem()
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(info?.optString("name")?.ifBlank { null } ?: stringResource(R.string.connecting), style = MaterialTheme.typography.headlineSmall)
-        info?.optString("desc")?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (p.state != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (p.online) Pill(stringResource(R.string.online), MaterialTheme.colorScheme.primaryContainer)
-            else Pill(stringResource(R.string.offline), MaterialTheme.colorScheme.errorContainer)
-            val n = p.state?.optInt("controllers") ?: 0
-            Pill(pluralStringResource(R.plurals.people_controlling, n, n), icon = R.drawable.ic_people)
+        Text(info?.name ?: stringResource(R.string.connecting), style = MaterialTheme.typography.headlineSmall)
+        info?.desc?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        p.state?.let { st ->
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (problem == null) Pill(stringResource(R.string.online), MaterialTheme.colorScheme.primaryContainer)
+                else Pill(stringResource(R.string.offline), MaterialTheme.colorScheme.errorContainer)
+                Pill(pluralStringResource(R.plurals.people_controlling, st.ctl.size, st.ctl.size), icon = R.drawable.ic_people)
+            }
         }
     }
-    p.problem()?.let { Help(it) }
+    problem?.let { Help(it) }
     if (open != null) {
         val back = if (toys.size > 1) ({ selected = null }) else null
         back?.let { BackHandler(onBack = it) }
-        ToyScreen(ui, RoomTarget(ui, open.optString("id"), open), back)
+        ToyScreen(ui, RoomTarget(ui, open), back)
     } else for (t in toys) {
-        val tr = RoomTarget(ui, t.optString("id"), t)
-        ToyCard(tr.name, if (tr.on) "${tr.percent}% · ${tr.who}" else stringResource(R.string.off), { selected = t.optString("id") }) {
+        val tr = RoomTarget(ui, t)
+        ToyCard(tr.name, if (tr.on) "${tr.percent}% · ${tr.who}" else stringResource(R.string.off), { selected = t.id }) {
             Pill(stringResource(if (tr.on) R.string.on else R.string.off))
         }
     }
-    OutlinedButton({ s.cancelFall(null); p.stop(); p.browse(s.brokers) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.disconnect)) }
+    OutlinedButton({ s.fall.cancel(null); p.stop(); p.browse(s.settings.brokers) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.disconnect)) }
 }
 
 @Composable
-private fun PasswordDialog(ui: Ui, link: RemoteClient.Link) {
+private fun PasswordDialog(ui: Ui, link: Link) {
     val password = rememberTextFieldState()
     AlertDialog(
         onDismissRequest = { ui.act.askPassword = null },

@@ -150,7 +150,7 @@
     <string name="radio_error">Broadcast: %s</string>
     <string name="radio_rejected">Broadcast refused (status %d)</string>
     <string name="st_bad_address">Bad address: %s</string>
-    <string name="st_bad_key">Wrong password</string>
+    <string name="st_owner_wrong">Owner offline or wrong password</string>
     <string name="st_bad_link">Broken link</string>
     <string name="st_bad_server">Bad server address: %s</string>
     <string name="st_closed">Closed (%d)</string>
@@ -162,7 +162,8 @@
     <string name="st_no_answer">The server does not answer</string>
     <string name="st_owner_elsewhere">Owner silent, trying the next server</string>
     <string name="st_owner_offline">The owner is offline</string>
-    <string name="st_clock">Check your device clock</string>
+    <string name="st_owner_left">The owner left</string>
+    <string name="st_update">Update the app to join this room</string>
     <string name="st_rejected">Server refused (%d)</string>
     <string name="st_retry">No connection: %1$s. Retrying in %2$d s</string>
     <string name="st_waiting_owner">Waiting for the owner…</string>

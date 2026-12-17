@@ -1,5 +1,7 @@
 package io.github.apxxplug.toy
 
+import io.github.apxxplug.num
+import io.github.apxxplug.r3
 import org.json.JSONObject
 import kotlin.math.PI
 import kotlin.math.abs
@@ -15,7 +17,8 @@ import kotlin.math.floor
  */
 enum class Shape { CONSTANT, SINE, TRIANGLE, SQUARE, SAW_UP, SAW_DOWN, PULSE, HEARTBEAT, STAIRS, RANDOM_SMOOTH, RANDOM_STEP }
 
-enum class Envelope { NONE, WAVE, BUILD, RANDOM }
+/** Slow change of the whole wave (`envelope` on the wire). */
+enum class Swell { NONE, WAVE, BUILD, RANDOM }
 
 data class PatternSpec(
     val name: String = "Constant",
@@ -28,7 +31,7 @@ data class PatternSpec(
     /** On-fraction for SQUARE and PULSE. */
     val duty: Double = 0.5,
     val steps: Int = 4,
-    val envelope: Envelope = Envelope.NONE,
+    val envelope: Swell = Swell.NONE,
     val envelopePeriod: Double = 30.0,
     /** How deep the envelope cuts: 0 = no effect, 1 = down to zero. */
     val depth: Double = 0.5,
@@ -52,10 +55,10 @@ data class PatternSpec(
             Shape.RANDOM_STEP -> noise(floor(t / period.coerceAtLeast(0.05)).toInt())
         }.coerceIn(0.0, 1.0)
         val e = if (envelopePeriod <= 0) 1.0 else when (envelope) {
-            Envelope.NONE -> 1.0
-            Envelope.WAVE -> 1 - depth * (0.5 + 0.5 * cos(2 * PI * frac(t / envelopePeriod)))
-            Envelope.BUILD -> 1 - depth * (1 - frac(t / envelopePeriod))
-            Envelope.RANDOM -> 1 - depth * (1 - smoothNoise(t / envelopePeriod * 4 + 1000))
+            Swell.NONE -> 1.0
+            Swell.WAVE -> 1 - depth * (0.5 + 0.5 * cos(2 * PI * frac(t / envelopePeriod)))
+            Swell.BUILD -> 1 - depth * (1 - frac(t / envelopePeriod))
+            Swell.RANDOM -> 1 - depth * (1 - smoothNoise(t / envelopePeriod * 4 + 1000))
         }
         var v = (low + (high - low) * base) * e
         if (jitter > 0) v += jitter * 0.3 * (smoothNoise(t * 7 + 500) - 0.5) * 2
@@ -63,29 +66,30 @@ data class PatternSpec(
     }
 
     fun toJson(): JSONObject = JSONObject()
-        .put("name", name).put("shape", shape.name).put("period", period)
-        .put("low", low).put("high", high).put("duty", duty).put("steps", steps)
-        .put("envelope", envelope.name).put("envelopePeriod", envelopePeriod)
-        .put("depth", depth).put("jitter", jitter)
+        .put("name", name).put("shape", shape.name).put("period", r3(period))
+        .put("low", r3(low)).put("high", r3(high)).put("duty", r3(duty)).put("steps", steps)
+        .put("envelope", envelope.name).put("envelopePeriod", r3(envelopePeriod))
+        .put("depth", r3(depth)).put("jitter", r3(jitter))
 
     companion object {
-        /** Lenient: unknown or missing fields fall back to defaults, numbers get clamped. */
+        /** Lenient, within the protocol's ranges: missing fields and unknown names fall back to defaults, numbers get clamped. */
         fun fromJson(j: JSONObject) = PatternSpec(
-            name = j.optString("name", "Custom").take(40),
+            name = j.optString("name").take(32),
             shape = enumOr(j.optString("shape"), Shape.CONSTANT),
-            period = j.num("period", 2.0).coerceIn(0.1, 120.0),
+            period = j.num("period", 2.0).coerceIn(0.05, 600.0),
             low = j.num("low", 0.0).coerceIn(0.0, 1.0),
             high = j.num("high", 1.0).coerceIn(0.0, 1.0),
-            duty = j.num("duty", 0.5).coerceIn(0.02, 0.98),
-            steps = j.optInt("steps", 4).coerceIn(1, 20),
-            envelope = enumOr(j.optString("envelope"), Envelope.NONE),
-            envelopePeriod = j.num("envelopePeriod", 30.0).coerceIn(1.0, 600.0),
+            duty = j.num("duty", 0.5).coerceIn(0.0, 1.0),
+            steps = j.num("steps", 4.0).toInt().coerceIn(1, 32),
+            envelope = enumOr(j.optString("envelope"), Swell.NONE),
+            envelopePeriod = j.num("envelopePeriod", 30.0).coerceIn(0.05, 3600.0),
             depth = j.num("depth", 0.5).coerceIn(0.0, 1.0),
             jitter = j.num("jitter", 0.0).coerceIn(0.0, 1.0),
         )
 
-        /** org.json turns "NaN" into NaN, which passes coerceIn and later crashes roundToInt. */
-        private fun JSONObject.num(key: String, default: Double) = optDouble(key, default).let { if (it.isFinite()) it else default }
+        /** False when [j] names a shape or envelope this version does not know: the owner refuses it, a controller plays CONSTANT. */
+        fun known(j: JSONObject) = (j.opt("shape") ?: "CONSTANT") in Shape.entries.map { it.name } &&
+            (j.opt("envelope") ?: "NONE") in Swell.entries.map { it.name }
 
         private inline fun <reified E : Enum<E>> enumOr(name: String, default: E): E =
             enumValues<E>().firstOrNull { it.name == name } ?: default
@@ -103,11 +107,11 @@ data class PatternSpec(
             PatternSpec("Zigzag", Shape.TRIANGLE, period = 2.0),
             PatternSpec("Random", Shape.RANDOM_STEP, period = 0.7, low = 0.2),
             PatternSpec("Drift", Shape.RANDOM_SMOOTH, period = 1.5, low = 0.1),
-            PatternSpec("Tide", Shape.SINE, period = 2.0, low = 0.3, envelope = Envelope.WAVE, envelopePeriod = 20.0, depth = 0.7),
-            PatternSpec("Build-up", Shape.CONSTANT, envelope = Envelope.BUILD, envelopePeriod = 60.0, depth = 0.85),
-            PatternSpec("Tease", Shape.SINE, period = 1.5, low = 0.15, high = 0.45, envelope = Envelope.RANDOM, envelopePeriod = 15.0, depth = 0.5, jitter = 0.3),
-            PatternSpec("Storm", Shape.RANDOM_STEP, period = 0.25, low = 0.4, envelope = Envelope.WAVE, envelopePeriod = 10.0, depth = 0.6),
-            PatternSpec("Edge", Shape.SINE, period = 1.0, low = 0.6, envelope = Envelope.BUILD, envelopePeriod = 40.0, depth = 1.0),
+            PatternSpec("Tide", Shape.SINE, period = 2.0, low = 0.3, envelope = Swell.WAVE, envelopePeriod = 20.0, depth = 0.7),
+            PatternSpec("Build-up", Shape.CONSTANT, envelope = Swell.BUILD, envelopePeriod = 60.0, depth = 0.85),
+            PatternSpec("Tease", Shape.SINE, period = 1.5, low = 0.15, high = 0.45, envelope = Swell.RANDOM, envelopePeriod = 15.0, depth = 0.5, jitter = 0.3),
+            PatternSpec("Storm", Shape.RANDOM_STEP, period = 0.25, low = 0.4, envelope = Swell.WAVE, envelopePeriod = 10.0, depth = 0.6),
+            PatternSpec("Edge", Shape.SINE, period = 1.0, low = 0.6, envelope = Swell.BUILD, envelopePeriod = 40.0, depth = 1.0),
         )
     }
 }

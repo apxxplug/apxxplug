@@ -31,6 +31,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,7 +54,7 @@ import androidx.compose.ui.unit.dp
 import io.github.apxxplug.ControlService
 import io.github.apxxplug.R
 import io.github.apxxplug.remote.ChatLine
-import io.github.apxxplug.remote.RemoteLink
+import io.github.apxxplug.remote.Wire
 import io.github.apxxplug.toy.Source
 
 /**
@@ -151,18 +152,18 @@ private val NAME_COLORS = listOf(0xFF1E88E5, 0xFF43A047, 0xFFFB8C00, 0xFF8E24AA,
 @Composable
 private fun ChatBar(ui: Ui) {
     val s = ui.s
-    val peerChat = s.peer.joining && s.peer.room != null && (ui.act.tab == TAB_CONTROL || !s.remote.wanted)
+    val guestChat = s.guest.joining && s.guest.room != null && (ui.act.tab == TAB_CONTROL || !s.host.wanted)
     val chat = when {
-        peerChat -> s.peer.chat
-        s.remote.wanted -> s.remote.chat
+        guestChat -> s.guest.chat
+        s.host.wanted -> s.host.chat
         else -> return
     }
     var open by rememberSaveable { mutableStateOf(false) }
-    if (open) chat.seen = chat.total
-    val unread = chat.total - chat.seen
+    if (open) LaunchedEffect(chat, chat.total) { chat.seen = chat.total }
+    val unread = if (open) 0 else chat.total - chat.seen
     // Owner: only with someone to read it. Controller: only when the owner is there.
-    val why = if (peerChat) { if (s.peer.canChat) null else s.peer.problem() ?: ui.str(R.string.connecting) }
-        else if (!s.remote.connected || s.remote.controllers == 0) ui.str(R.string.chat_wait) else null
+    val why = if (guestChat) { if (s.guest.canChat) null else s.guest.problem() ?: ui.str(R.string.connecting) }
+        else if (!s.host.connected || s.host.guests.isEmpty()) ui.str(R.string.chat_wait) else null
     val focus = LocalFocusManager.current
 
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -188,10 +189,10 @@ private fun ChatBar(ui: Ui) {
             }
             var text by rememberSaveable { mutableStateOf("") }
             val say = {
-                if (if (peerChat) s.peer.say(s.name, text) else s.remote.say(s.name, text)) text = ""
+                if (if (guestChat) s.guest.say(text) else s.host.say(text)) text = ""
             }
             Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                LineField(text, { text = it.take(RemoteLink.MAX_CHAT) }, { Text(why ?: stringResource(R.string.message), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                LineField(text, { text = Wire.cut(it, Wire.MAX_CHAT) }, { Text(why ?: stringResource(R.string.message), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     Modifier.weight(1f), enabled = why == null,
                     keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { say() })) // keep the keyboard up for the next line
@@ -214,7 +215,7 @@ private fun Bubble(l: ChatLine) = Box(Modifier.fillMaxWidth(), contentAlignment 
     Surface(Modifier.widthIn(max = 300.dp), shape = MaterialTheme.shapes.medium, color = if (l.mine) c.primaryContainer else c.surfaceContainerHighest) {
         Text(buildAnnotatedString {
             if (!l.mine) {
-                val color = if (l.from.isEmpty()) c.primary else NAME_COLORS[Math.floorMod(l.from.hashCode(), NAME_COLORS.size)]
+                val color = if (l.from.isEmpty()) c.primary else NAME_COLORS[l.from.hashCode().mod(NAME_COLORS.size)]
                 withStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold)) { append(l.name) }
                 append("\n")
             }

@@ -25,9 +25,9 @@ object Protocol {
 
     private val PREFIX = byteArrayOf(0x4A, 0x54, 0xAA.toByte())
 
-    fun vibrate(level: Int, addr: Int = BROADCAST, counter: Int): ByteArray {
+    fun vibrate(level: Int, counter: Int): ByteArray {
         val v = level.coerceIn(0, 100)
-        return payload(addr, counter, CMD_VIBRATE, v, v) // single motor: vendor app sends same value twice
+        return payload(BROADCAST, counter, CMD_VIBRATE, v, v) // single motor: vendor app sends same value twice
     }
 
     fun payload(addr: Int, counter: Int, cmd: Int, p1: Int = 0, p2: Int = 0): ByteArray {

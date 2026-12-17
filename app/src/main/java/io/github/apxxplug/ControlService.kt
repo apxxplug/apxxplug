@@ -7,49 +7,50 @@ import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.le.AdvertisingSetParameters
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Binder
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import androidx.core.content.edit
 import io.github.apxxplug.intiface.IntifaceLink
-import io.github.apxxplug.remote.Envelope
-import io.github.apxxplug.remote.RemoteClient
-import io.github.apxxplug.remote.RemoteLink
+import io.github.apxxplug.remote.Crypto
+import io.github.apxxplug.remote.Room
+import io.github.apxxplug.remote.RoomGuest
+import io.github.apxxplug.remote.RoomHost
+import io.github.apxxplug.remote.Signer
+import io.github.apxxplug.remote.Wire
 import io.github.apxxplug.toy.Feature
 import io.github.apxxplug.toy.PatternSpec
 import io.github.apxxplug.toy.Source
 import io.github.apxxplug.toy.Toy
 import io.github.apxxplug.toy.ToyRadio
+import io.github.apxxplug.ui.ACCENT_DEFAULT
 import io.github.apxxplug.ui.MainActivity
-import java.util.Base64
-import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
  * Owns the toys while the app is in use, screen on or off, and the links that drive them:
- * Intiface (targets the AP81), the owner's room ([remote]) and this phone as a controller of someone else's room ([peer]).
+ * Intiface (targets the AP81), the owner's room ([host]) and this phone as a controller of someone else's room ([guest]).
  */
-class ControlService : Service(), RemoteLink.Host {
+class ControlService : Service(), RoomHost.Toys {
     inner class LocalBinder : Binder() {
         val service get() = this@ControlService
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private lateinit var prefs: SharedPreferences
+    lateinit var settings: Prefs; private set
     private lateinit var radio: ToyRadio
     lateinit var toys: List<Toy>; private set
     lateinit var intiface: IntifaceLink; private set
-    lateinit var remote: RemoteLink; private set
-    /** This phone as a controller of someone else's toys. */
-    lateinit var peer: RemoteClient; private set
+    lateinit var host: RoomHost; private set
+    lateinit var guest: RoomGuest; private set
+    val fall = Fall(main)
     private lateinit var wakeLock: PowerManager.WakeLock
 
     var listener: (() -> Unit)? = null
@@ -60,24 +61,8 @@ class ControlService : Service(), RemoteLink.Host {
     /** Built-in presets named in the phone's language; the names also go to remote controllers. */
     private lateinit var builtIn: List<PatternSpec>
     val presets get() = builtIn + customPresets
-
-    // Settings, persisted.
-    /** Index into [TX_POWERS]; higher = more range. Default highest. */
-    var txPower = TX_POWERS.lastIndex; private set
-    /** "Your name": in the room, the public list and chat. Random once, stable. */
-    var name = ""; private set
-    var description = ""; private set
-    var pageUrl = ""; private set
-    /** Own MQTT servers; empty = the defaults. */
-    var brokers = listOf<String>(); private set
-    /** With own servers: be on the public list of the default servers too. */
-    var alsoAnnounce = false; private set
-    /** Room shown on the public list: anyone can join it. */
-    var listedPublic = false; private set
-    /** 0 = any number of controllers. */
-    var maxControllers = 0; private set
-    /** Owner hands over: own controls lock while someone remote or Intiface is in control. STOP stays. */
-    var lockWhenControlled = false; private set
+    /** Index into [TX_POWERS]; higher = more range. */
+    val txPower get() = settings.txPower.coerceIn(0, TX_POWERS.lastIndex)
 
     /** Phone has a network with internet; remote control needs it. */
     var online = true; private set
@@ -89,18 +74,20 @@ class ControlService : Service(), RemoteLink.Host {
     private var stopping = false
     private var quitAt = 0L
     private var wakeAt = 0L
+    private var roomGen = 0
 
     override fun onCreate() {
         super.onCreate()
-        prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        settings = Prefs(this)
         builtIn = PatternSpec.PRESETS.zip(resources.getStringArray(R.array.preset_names)) { p, n -> p.copy(name = n) }
+        customPresets = settings.customPresets
         val apxx = Toy("apxx", "APxx", "ap81", listOf(Feature(0, "vibrate", 100)), builtIn[0])
         toys = listOf(apxx)
-        loadSettings()
+        for (t in toys) { t.shared = settings.shared(t.id); t.cap = settings.cap(t.id) / 100.0; t.floor = settings.floor(t.id) }
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "apxxplug:control")
             .apply { setReferenceCounted(false) }
-        radio = ToyRadio(this, main, { apxx.sample()[0] }, { changed() }, { setOn(apxx, false) }, { apxx.floor })
+        radio = ToyRadio(this, main, { apxx.sample(SystemClock.elapsedRealtime())[0] }, { changed() }, { setOn(apxx, false) }, { apxx.floor })
         radio.txPower = TX_POWERS[txPower]
         apxx.driver = radio
         crashRadio = radio
@@ -117,9 +104,9 @@ class ControlService : Service(), RemoteLink.Host {
         val net = getSystemService(ConnectivityManager::class.java)
         online = net.getNetworkCapabilities(net.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
         net.registerDefaultNetworkCallback(netCallback, main)
-        intiface = IntifaceLink(this, main, ::onIntifaceLevel) { changed() }
-        remote = RemoteLink(this, main, this) { changed() }
-        peer = RemoteClient(this, main, { name }) { changed() }
+        intiface = IntifaceLink(this, main, ::onIntifaceLevel, ::onIntifaceLost) { changed() }
+        host = RoomHost(this, main, this) { changed() }
+        guest = RoomGuest(this, main, { settings.name }) { changed() }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.channel_control), NotificationManager.IMPORTANCE_LOW)
         )
@@ -145,69 +132,60 @@ class ControlService : Service(), RemoteLink.Host {
     private val tick = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
-            var moved = false
+            var moved = guest.moving // a toy in the joined room plays: its level is drawn here
             var crossed = false // wake lock and published state must see 0 <-> on
             for (t in toys) {
                 val before = t.percent
-                t.sample()
+                t.sample(now)
                 if (t.percent != before) { moved = true; crossed = crossed || (before == 0) != (t.percent == 0); t.driver.poke() }
             }
             if (crossed || (moved && now - lastUiAt > 50)) { lastUiAt = now; changed() }
             else if (now - lastUiAt > 500) { lastUiAt = now; listener?.invoke() }
             if (now - lastNotify > 1000) notifyNow()
-            main.postDelayed(this, if (toys.all { it.percent == 0 }) 100 else 20) // idle: fewer wakeups, drivers are poked directly anyway
+            main.postDelayed(this, if (!moved && toys.all { it.percent == 0 }) 100 else 20) // idle: fewer wakeups, drivers are poked directly anyway
         }
     }
 
     // ---- control ----
 
-    /** Own controls are locked (handed over); STOP and on/off always work. */
-    fun locked(t: Toy) = lockWhenControlled && ((t.shared && remote.controllers > 0) || (t.source == Source.INTIFACE && intiface.connected))
-
-    /** Off: nobody. Locked: nobody local. */
-    private fun refused(t: Toy, from: Source) = !t.on || (from == Source.LOCAL && locked(t))
+    fun locked(t: Toy) = isLocked(settings.lockWhenControlled, t, host.guests.size, intiface.connected)
 
     private fun take(t: Toy, from: Source, by: String?) {
-        if (from != Source.LOCAL && fallToy === t) endFall() // the owner's sinking ball must not take control back
+        if (from != Source.LOCAL && fall.toy === t) fall.end() // the owner's sinking ball must not take control back
         if (from != t.source) t.direct = null // per-feature output belongs to whoever set it: no other source runs on with it uncapped
         t.source = from
         t.by = by
     }
 
-    fun setLevel(t: Toy, value: Int, from: Source = Source.LOCAL, by: String? = null) {
-        if (refused(t, from)) return
+    /** [change] on [t] by [from], unless it may not drive it now; then the toy and the screens hear of it. */
+    private inline fun drive(t: Toy, from: Source, by: String?, change: () -> Unit) {
+        if (!mayDrive(t, from, locked(t))) return
         take(t, from, by)
-        t.level = value.coerceIn(0, 100)
-        t.direct = null
+        change()
         changed(); t.driver.poke()
     }
+
+    fun setLevel(t: Toy, value: Double, from: Source = Source.LOCAL, by: String? = null) =
+        drive(t, from, by) { t.level = value.coerceIn(0.0, 1.0); t.direct = null }
 
     /** [restart] = play from the beginning; false when only tweaking parameters live. */
-    fun selectPattern(t: Toy, p: PatternSpec, from: Source = Source.LOCAL, restart: Boolean = true, by: String? = null) {
-        if (refused(t, from)) return
-        take(t, from, by)
-        t.pattern = p
-        t.direct = null
-        if (restart) t.restartPattern()
-        changed(); t.driver.poke()
-    }
+    fun selectPattern(t: Toy, p: PatternSpec, from: Source = Source.LOCAL, restart: Boolean = true, by: String? = null) =
+        drive(t, from, by) { t.pattern = p; t.direct = null; if (restart) t.restartPattern() }
 
-    fun setSpeed(t: Toy, value: Double, from: Source = Source.LOCAL, by: String? = null) {
-        if (refused(t, from)) return
-        take(t, from, by)
-        t.speed = (if (value.isFinite()) value else 1.0).coerceIn(0.1, 10.0) // remote input: NaN would crash the pattern clock
-        changed()
-    }
+    fun setSpeed(t: Toy, value: Double) = drive(t, Source.LOCAL, null) { t.speed = value.coerceIn(0.1, 10.0) }
 
     fun stopToy(t: Toy) {
-        if (fallToy === t) endFall()
+        if (fall.toy === t) fall.end()
         t.source = Source.LOCAL
         t.by = null
-        t.level = 0
+        t.level = 0.0
         t.direct = null
-        t.sample()
+        t.sample(SystemClock.elapsedRealtime())
         changed(); t.driver.poke()
     }
+
+    /** Remotely driven toys stop: those [by] one controller, or all of them. */
+    private fun stopRemoteToys(by: String?) = toys.filter { it.source == Source.REMOTE && (by == null || it.by == by) }.forEach(::stopToy)
 
     /** Off = the owner's STOP: zero now and everyone ignored until the owner turns the toy on. */
     fun setOn(t: Toy, on: Boolean) {
@@ -216,44 +194,6 @@ class ControlService : Service(), RemoteLink.Host {
         t.driver.setOn(on)
         changed(); notifyNow()
     }
-
-    // ---- sinking ball: here, not in the UI, so it keeps going with the screen off ----
-
-    private var fallSet: ((Int) -> Unit)? = null
-    /** Own toy the ball drives, null for a toy in someone else's room. */
-    private var fallToy: Toy? = null
-    private var fallValue = 0.0
-    private var fallPerSec = 0.0
-    private var fallAt = 0L
-    private val fallStep = object : Runnable {
-        override fun run() {
-            val set = fallSet ?: return
-            val now = SystemClock.elapsedRealtime()
-            fallValue = (fallValue - fallPerSec * (now - fallAt) / 1000.0).coerceAtLeast(0.0)
-            fallAt = now
-            set(fallValue.roundToInt())
-            if (fallValue > 0) main.postDelayed(this, 50) else fallSet = null
-        }
-    }
-
-    /** Level sinks from [from] to 0 in [seconds], sent through [set] (own [toy], or one in a joined room). */
-    fun startFall(from: Int, seconds: Double, toy: Toy?, set: (Int) -> Unit) {
-        endFall()
-        if (from <= 0 || seconds <= 0) return
-        fallToy = toy
-        fallSet = set; fallValue = from.toDouble(); fallPerSec = 100.0 / seconds
-        fallAt = SystemClock.elapsedRealtime()
-        main.postDelayed(fallStep, 50)
-    }
-
-    private fun endFall() {
-        fallSet = null
-        fallToy = null
-        main.removeCallbacks(fallStep)
-    }
-
-    /** Stops the ball only if it drives [toy] (null = a toy in someone else's room). */
-    fun cancelFall(toy: Toy?) { if (fallSet != null && fallToy === toy) endFall() }
 
     /** Validated = the system reached the internet through it (not a captive portal or a dead Wi-Fi). */
     private val netCallback = object : ConnectivityManager.NetworkCallback() {
@@ -281,7 +221,7 @@ class ControlService : Service(), RemoteLink.Host {
         }
     }
 
-    // ---- patterns ----
+    // ---- settings ----
 
     fun saveCustomPreset(p: PatternSpec) = storePresets(customPresets.filter { it.name != p.name } + p)
 
@@ -289,169 +229,136 @@ class ControlService : Service(), RemoteLink.Host {
 
     private fun storePresets(list: List<PatternSpec>) {
         customPresets = list
-        prefs.edit { putString("custom", RemoteLink.presetsJson(list).toString()) }
-        changed(); remote.infoChanged()
+        settings.customPresets = list
+        infoChanged()
     }
 
-    // ---- settings ----
-
-    fun setFloor(t: Toy, v: Int) { t.floor = v.coerceIn(0, 50); prefs.edit { putInt("floor.${t.id}", t.floor) }; t.driver.poke(); changed() }
+    fun setFloor(t: Toy, v: Int) { t.floor = v.coerceIn(0, 50); settings.setFloor(t.id, t.floor); t.driver.poke(); changed() }
 
     fun setTxPower(i: Int) {
-        txPower = i.coerceIn(0, TX_POWERS.lastIndex)
+        settings.txPower = i.coerceIn(0, TX_POWERS.lastIndex)
         radio.txPower = TX_POWERS[txPower]
-        prefs.edit { putInt("txPower", txPower) }; changed()
+        changed()
     }
 
-    fun setName(v: String) {
-        name = RemoteLink.chatName(v)
-        prefs.edit { putString("name", name) }
-        infoChanged()
-    }
+    fun setName(v: String) { settings.name = Wire.name(v); infoChanged() }
 
-    fun setDescription(v: String) {
-        description = v.take(2000)
-        prefs.edit { putString("description", description) }
-        infoChanged()
-    }
+    fun setDescription(v: String) { settings.description = Wire.cut(v, Wire.MAX_DESC); infoChanged() }
 
-    fun setPageUrl(v: String) { pageUrl = v.trim(); prefs.edit { putString("pageUrl", pageUrl) }; changed() }
+    fun setPageUrl(v: String) { settings.pageUrl = v.trim(); changed() }
 
     fun setShared(t: Toy, on: Boolean) {
         t.shared = on
         if (!on && t.source == Source.REMOTE) stopToy(t)
-        prefs.edit { putBoolean("shared.${t.id}", on) }
-        infoChanged(); remote.stateChanged()
+        settings.setShared(t.id, on)
+        infoChanged()
     }
 
-    fun setCap(t: Toy, v: Int) { t.cap = v.coerceIn(0, 100); prefs.edit { putInt("cap.${t.id}", t.cap) }; infoChanged() }
-
-    fun setListedPublic(on: Boolean) {
-        val announce = announceBrokers()
-        listedPublic = on
-        prefs.edit { putBoolean("public", on) }
-        if (announceBrokers() != announce) restartRoom() // announce servers come and go with the listing
-        else { remote.listingChanged(); changed() }
+    /** [percent] 0..100. */
+    fun setCap(t: Toy, percent: Int) {
+        settings.setCap(t.id, percent.coerceIn(0, 100))
+        t.cap = settings.cap(t.id) / 100.0
+        if (t.source == Source.REMOTE) t.level = t.level.coerceAtMost(t.cap)
+        infoChanged()
     }
 
-    fun setMaxControllers(n: Int) {
-        maxControllers = n.coerceIn(0, 20)
-        prefs.edit { putInt("maxControllers", maxControllers) }
-        changed(); remote.stateChanged()
-    }
+    /** The list setting is part of the room: a new run. */
+    fun setListedPublic(on: Boolean) { settings.listedPublic = on; restartRoom() }
 
-    fun setLock(on: Boolean) { lockWhenControlled = on; prefs.edit { putBoolean("lock", on) }; changed() }
+    fun setMaxControllers(n: Int) { settings.maxControllers = n.coerceIn(0, Wire.MAX_CTL); infoChanged() }
+
+    fun setLock(on: Boolean) { settings.lockWhenControlled = on; changed() }
 
     fun setBrokers(list: List<String>, announce: Boolean) {
-        brokers = list.map { it.trim() }.filter(RemoteLink::isBroker).distinct().take(RemoteLink.MAX_SERVERS)
-        alsoAnnounce = announce
-        prefs.edit { putString("brokers", brokers.joinToString("\n")); putBoolean("alsoAnnounce", alsoAnnounce) }
+        settings.brokers = list.map { it.trim() }.filter(Wire::isBroker).distinct().take(Wire.MAX_SERVERS)
+        settings.alsoAnnounce = announce
         restartRoom()
-        if (peer.wanted && !peer.joining) peer.browse(brokers) // the public list lives where our servers are
+        if (guest.wanted && !guest.joining) guest.browse(settings.brokers) // the public list lives where our servers are
     }
 
-    /** Info within a second, not on every fader step: each is a signed message to every broker. */
-    private fun infoChanged() {
-        remote.infoChanged()
-        remote.listingChanged()
-        changed()
-    }
+    private fun infoChanged() { host.infoChanged(); changed() }
 
-    /** Same room on a new broker list. */
+    /** Same room, new run: servers or list settings changed. */
     private fun restartRoom() {
-        if (remote.wanted) remote.room?.let { remote.start(it, roomBrokers(), announceBrokers()) } else changed()
+        val r = host.room
+        val s = Signer.load(settings.roomSigner)
+        if (host.wanted && r != null && s != null) startRoom(r, s) else changed()
     }
 
-    private fun roomBrokers() = brokers.ifEmpty { RemoteLink.DEFAULT_BROKERS }
-    private fun announceBrokers() = if (brokers.isNotEmpty() && alsoAnnounce && listedPublic) RemoteLink.DEFAULT_BROKERS else emptyList()
+    private fun startRoom(r: Room, s: Signer) {
+        val own = settings.brokers
+        val announce = if (own.isNotEmpty() && settings.alsoAnnounce && settings.listedPublic) Wire.DEFAULT_BROKERS else emptyList()
+        host.start(r, s, own.ifEmpty { Wire.DEFAULT_BROKERS }, announce, own, settings.listedPublic)
+    }
 
     // ---- remote, owner side ----
 
     private val shared get() = toys.filter { it.shared }
 
-    /** Start sharing. Keeps the saved room (same link) unless [fresh] or password changes. */
+    /**
+     * Start sharing, or a new run. Keeps the saved room (same link) unless [fresh] or the password changes. Starting
+     * from stopped turns the shared toys on (at level 0), so controllers find them ready.
+     */
     fun startRemote(fresh: Boolean, password: String?) {
-        shared.filter { it.source == Source.REMOTE }.forEach(::stopToy) // old controllers lose the room: do not leave their level running
+        if (!host.wanted && bluetoothOn) shared.filter { !it.on }.forEach { setOn(it, true) }
         val gen = ++roomGen
-        val owner = Envelope.load(prefs.getString("roomSign", null))?.takeIf { !fresh && it.roomId == prefs.getString("roomId", null) }
-        val savedKey = Base64.getUrlDecoder().decode(prefs.getString("roomKey", ""))
-        val linkKey = prefs.getString("roomLinkKey", null)
-        // Empty password field: same room as before, with or without its password (the field is not kept).
-        // Dropping a password takes "New link".
-        if (owner != null && password == null) return remote.start(RemoteLink.Room(owner.roomId, savedKey, linkKey, owner), roomBrokers(), announceBrokers())
+        val saved = Signer.load(settings.roomSigner)?.takeIf { !fresh }
+        val key = Crypto.unb64(settings.roomKey)?.takeIf { it.size == 32 }
+        val linkKey = settings.roomLinkKey.ifEmpty { null }
+        // Empty password field: same room as before, with or without its password (the field is not kept). Dropping a password takes "New link".
+        if (saved != null && key != null && password == null) return startRoom(Room(saved.id, key, linkKey), saved)
         Thread { // a password key takes PBKDF2 rounds: not on the main thread
             // Same password as last time: same room, the link people have keeps working.
-            val same = owner != null && password != null && linkKey == null && RemoteLink.deriveKey(password, owner.roomId).contentEquals(savedKey)
-            val room = if (same) RemoteLink.Room(owner.roomId, savedKey, null, owner) else RemoteLink.newRoom(password)
+            val same = if (saved != null && key != null && password != null && linkKey == null) Room.password(saved.id, password).takeIf { it.key.contentEquals(key) } else null
+            val s = if (same != null) saved!! else Signer.new()
+            val room = same ?: if (password != null) Room.password(s.id, password) else Room.open(s.id, Crypto.b64(Crypto.random(32)))
             main.post {
                 if (gen != roomGen) return@post // stopped or restarted meanwhile
-                prefs.edit {
-                    putString("roomId", room.id); putString("roomSign", room.owner!!.save())
-                    putString("roomKey", Base64.getUrlEncoder().withoutPadding().encodeToString(room.key))
-                    putString("roomLinkKey", room.keyInLink)
-                }
-                remote.start(room, roomBrokers(), announceBrokers())
+                settings.roomSigner = s.save()
+                settings.roomKey = Crypto.b64(room.key)
+                settings.roomLinkKey = room.linkKey ?: ""
+                startRoom(room, s)
             }
         }.start()
     }
 
-    private var roomGen = 0
-
-    /** Sharing starts: shared toys that are off go on (at level 0), so controllers find them ready. Not on "New link". */
-    fun turnOnShared() { if (radio.bluetoothOn) shared.filter { !it.on }.forEach { setOn(it, true) } }
-
     fun stopRemote() {
         roomGen++
-        shared.filter { it.source == Source.REMOTE }.forEach(::stopToy)
-        remote.stop()
+        host.stop()
     }
 
-    fun shareLink(): String? = remote.room?.let { RemoteLink.link(pageUrl.ifEmpty { DEFAULT_PAGE }, it, brokers) }
-
-    override fun maxControllers() = maxControllers
+    fun shareLink(): String? = host.room?.let { Wire.link(settings.pageUrl.ifEmpty { DEFAULT_PAGE }, it, settings.brokers) }
 
     override fun info(): JSONObject = JSONObject()
-        .put("name", name).put("desc", description)
-        .put("presets", RemoteLink.presetsJson(presets))
-        .put("toys", JSONArray().apply { shared.forEach { put(it.infoJson()) } })
+        .put("name", settings.name).put("desc", settings.description)
+        .put("max", settings.maxControllers.takeIf { it > 0 } ?: Wire.MAX_CTL)
+        .put("presets", JSONArray(presets.take(Wire.MAX_PRESETS).map { it.toJson() }))
+        .put("toys", JSONArray(shared.map { it.infoJson() }))
 
-    override fun listing(): JSONObject? = if (!listedPublic) null else JSONObject()
-        .put("name", name).put("desc", description.take(300))
+    override fun states(now: Long) = JSONArray(shared.map { it.stateJson(now) })
 
-    override fun state(): JSONObject = JSONObject()
-        .put("toys", JSONArray().apply { shared.forEach { put(it.stateJson()) } })
-
-    override fun onCommand(id: String, cmd: JSONObject) {
-        for (t in targets(cmd, shared)) when (cmd.optString("type")) {
-            "level" -> setLevel(t, cmd.optInt("level", 0), Source.REMOTE, id)
-            "speed" -> setSpeed(t, cmd.optDouble("speed", 1.0), Source.REMOTE, id)
-            "pattern" -> cmd.optJSONObject("pattern")?.let { selectPattern(t, PatternSpec.fromJson(it), Source.REMOTE, cmd.optBoolean("restart", true), id) }
-            "out" -> if (!refused(t, Source.REMOTE)) { take(t, Source.REMOTE, id); t.applyOut(cmd.optJSONArray("values")); changed(); t.driver.poke() }
-            "stop" -> if (t.on) stopToy(t) // a controller's stop is a level, not the owner's off
-        }
+    override fun onSet(id: String, set: JSONObject) {
+        val t = shared.firstOrNull { it.id == set.optString("toy") } ?: return
+        if (set.optJSONObject("pattern")?.let(PatternSpec::known) == false) return
+        drive(t, Source.REMOTE, id) { t.applySet(set, presets) }
     }
 
-    override fun onControllersGone() {
-        shared.filter { it.source == Source.REMOTE }.forEach(::stopToy)
-    }
+    override fun onLeft(id: String) = stopRemoteToys(id)
 
-    override fun onControllerLeft(id: String) {
-        shared.filter { it.source == Source.REMOTE && it.by == id }.forEach(::stopToy)
-    }
+    override fun stopRemoteToys() = stopRemoteToys(null)
 
     // ---- Intiface: drives the AP81 ----
 
-    private fun onIntifaceLevel(value: Int) {
+    private fun onIntifaceLevel(percent: Int) {
         val t = toys[0]
-        if (value < 0) { // link lost: stop only if Intiface was in control
-            if (t.source == Source.INTIFACE) stopToy(t)
-            return
-        }
         if (!t.on) return
         take(t, Source.INTIFACE, null)
-        t.direct = doubleArrayOf(value / 100.0)
+        t.direct = doubleArrayOf(percent / 100.0)
         changed(); t.driver.poke()
     }
+
+    /** Link lost: stop only if Intiface was in control. */
+    private fun onIntifaceLost() { toys.filter { it.source == Source.INTIFACE }.forEach(::stopToy) }
 
     /** Every toy off, so "0" is on air before the drivers stop; then the service goes. */
     fun quit() {
@@ -459,8 +366,8 @@ class ControlService : Service(), RemoteLink.Host {
         stopping = true
         roomGen++ // a room still being made must not start after quit
         intiface.disconnect()
-        remote.stop()
-        peer.stop()
+        host.stop()
+        guest.stop()
         toys.forEach { setOn(it, false) }
         quitAt = SystemClock.elapsedRealtime()
         main.postDelayed(finishQuit, 100)
@@ -477,31 +384,14 @@ class ControlService : Service(), RemoteLink.Host {
 
     private fun changed() {
         // Keep CPU awake only while something moves or a link may send: else let the phone sleep.
-        val busy = intiface.wanted || remote.wanted || peer.wanted || toys.any { it.percent > 0 || it.level > 0 }
+        val busy = intiface.wanted || host.wanted || guest.wanted || toys.any { it.percent > 0 || it.level > 0 }
         // Timeout only as a safety net: renewed every hour while busy, so long sessions keep it.
         if (busy && (!wakeLock.isHeld || SystemClock.elapsedRealtime() - wakeAt > 3_600_000)) {
             wakeLock.acquire(4 * 60 * 60 * 1000L); wakeAt = SystemClock.elapsedRealtime()
         }
         if (!busy && wakeLock.isHeld) wakeLock.release()
-        remote.stateChanged()
+        host.stateChanged()
         listener?.invoke()
-    }
-
-    private fun loadSettings() {
-        txPower = prefs.getInt("txPower", TX_POWERS.lastIndex).coerceIn(0, TX_POWERS.lastIndex)
-        name = prefs.getString("name", null) ?: RemoteLink.randomName().also { prefs.edit { putString("name", it) } }
-        description = prefs.getString("description", "") ?: ""
-        pageUrl = prefs.getString("pageUrl", "") ?: ""
-        brokers = prefs.getString("brokers", "")!!.split('\n').filter(RemoteLink::isBroker).take(RemoteLink.MAX_SERVERS)
-        alsoAnnounce = prefs.getBoolean("alsoAnnounce", false)
-        listedPublic = prefs.getBoolean("public", false)
-        maxControllers = prefs.getInt("maxControllers", 0)
-        lockWhenControlled = prefs.getBoolean("lock", false)
-        for (t in toys) { t.shared = prefs.getBoolean("shared.${t.id}", true); t.cap = prefs.getInt("cap.${t.id}", 100); t.floor = prefs.getInt("floor.${t.id}", 15) }
-        customPresets = try {
-            val a = JSONArray(prefs.getString("custom", "[]"))
-            (0 until a.length()).map { PatternSpec.fromJson(a.getJSONObject(it)) }
-        } catch (_: Exception) { emptyList() }
     }
 
     private fun notification(): Notification {
@@ -513,7 +403,7 @@ class ControlService : Service(), RemoteLink.Host {
         val quit = PendingIntent.getService(this, 1, Intent(this, ControlService::class.java).setAction(ACTION_QUIT), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
-            .setColor(0xFFEC407A.toInt())
+            .setColor(ACCENT_DEFAULT)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(notifyText())
             .setContentIntent(open)
@@ -528,8 +418,8 @@ class ControlService : Service(), RemoteLink.Host {
         main.removeCallbacksAndMessages(null)
         try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(netCallback) } catch (_: Exception) {}
         intiface.disconnect()
-        remote.stop()
-        peer.stop()
+        host.stop()
+        guest.stop()
         toys.forEach { it.driver.release() }
         if (wakeLock.isHeld) wakeLock.release()
         if (crashRadio === radio) crashRadio = null
@@ -543,7 +433,6 @@ class ControlService : Service(), RemoteLink.Host {
         const val ACTION_QUIT = "io.github.apxxplug.QUIT"
         const val ACTION_STOP = "io.github.apxxplug.STOP"
         const val ACTION_ON = "io.github.apxxplug.ON"
-        const val PREFS = "apxxplug"
         private var crashHandlerSet = false
         @Volatile private var crashRadio: ToyRadio? = null
         /** Controller page for people without the app; the app itself reads the same links. */
@@ -555,13 +444,16 @@ class ControlService : Service(), RemoteLink.Host {
             AdvertisingSetParameters.TX_POWER_LOW,
             AdvertisingSetParameters.TX_POWER_MEDIUM,
             // Android 17 lets apps ask for the hardware maximum; before that +1 dBm is the cap
-            if (android.os.Build.VERSION.SDK_INT >= 37) AdvertisingSetParameters.TX_POWER_MAX_AVAILABLE
+            if (Build.VERSION.SDK_INT >= 37) AdvertisingSetParameters.TX_POWER_MAX_AVAILABLE
             else AdvertisingSetParameters.TX_POWER_HIGH,
         )
 
-        /** Toys a command is for: its `toy`, or every shared toy for a `stop` without one. Unknown id: none. */
-        fun targets(cmd: JSONObject, shared: List<Toy>): List<Toy> =
-            if (!cmd.has("toy")) { if (cmd.optString("type") == "stop") shared else emptyList() }
-            else shared.filter { it.id == cmd.optString("toy") }
+        /** Own controls lock while handed over (the setting is on): someone is in the room and the toy is shared, or Intiface drives it. */
+        fun isLocked(lockOn: Boolean, t: Toy, guests: Int, intifaceUp: Boolean) =
+            lockOn && ((t.shared && guests > 0) || (t.source == Source.INTIFACE && intifaceUp))
+
+        /** Off: nobody. Locked: nobody local. Remote: shared toys only. STOP and on/off are not driving: they always work. */
+        fun mayDrive(t: Toy, from: Source, locked: Boolean) =
+            t.on && !(from == Source.LOCAL && locked) && (from != Source.REMOTE || t.shared)
     }
 }

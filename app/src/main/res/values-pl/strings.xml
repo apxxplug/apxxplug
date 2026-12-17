@@ -146,7 +146,7 @@
     <string name="radio_error">Nadawanie: %s</string>
     <string name="radio_rejected">Nadawanie odrzucone (status %d)</string>
     <string name="st_bad_address">Zły adres: %s</string>
-    <string name="st_bad_key">Złe hasło</string>
+    <string name="st_owner_wrong">Właściciel offline albo złe hasło</string>
     <string name="st_bad_link">Uszkodzony link</string>
     <string name="st_bad_server">Zły adres serwera: %s</string>
     <string name="st_closed">Zamknięte (%d)</string>
@@ -158,7 +158,8 @@
     <string name="st_no_answer">Serwer nie odpowiada</string>
     <string name="st_owner_elsewhere">Właściciel milczy, próbuję następnego serwera</string>
     <string name="st_owner_offline">Właściciel jest offline</string>
-    <string name="st_clock">Sprawdź zegar w urządzeniu</string>
+    <string name="st_owner_left">Właściciel wyszedł</string>
+    <string name="st_update">Zaktualizuj aplikację, żeby dołączyć do tego pokoju</string>
     <string name="st_rejected">Serwer odmówił (%d)</string>
     <string name="st_retry">Brak połączenia: %1$s. Ponowna próba za %2$d s</string>
     <string name="st_waiting_owner">Czekam na właściciela…</string>

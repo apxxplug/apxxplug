@@ -1,5 +1,6 @@
 package io.github.apxxplug.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,37 +32,45 @@ import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
 import io.github.apxxplug.R
-import io.github.apxxplug.toy.Envelope
+import io.github.apxxplug.r3
+import io.github.apxxplug.remote.ToyInfo
 import io.github.apxxplug.toy.PatternSpec
 import io.github.apxxplug.toy.Shape
+import io.github.apxxplug.toy.Swell
 import io.github.apxxplug.toy.Source
 import io.github.apxxplug.toy.Toy
-import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
-import org.json.JSONObject
+
+/** "You control it", "Intiface controls it", "Controlled by: <name>" or "The owner controls it": whole phrases, so nobody named "You" passes for you. */
+fun whoText(ui: Ui, src: Source?, mine: Boolean, name: String?): String = when {
+    src == Source.INTIFACE -> ui.str(R.string.intiface_controls)
+    mine -> ui.str(R.string.you_control)
+    src == Source.REMOTE -> ui.str(R.string.controlled_by, name ?: ui.str(R.string.who_someone))
+    else -> ui.str(R.string.owner_controls)
+}
 
 /** What the toy screen drives: an own toy, or a toy in someone's room. One screen for both. */
 interface Target {
     val name: String
     val on: Boolean
-    val level: Int
+    /** 0..1 */
+    val level: Double
     val speed: Double
     val pattern: PatternSpec?
     val presets: List<PatternSpec>
     val percent: Int
-    /** Who controls it now, as a whole line: "You're in control" is its own phrase, so a person named "You" never looks like you. */
+    /** Who controls it now, see [whoText]. */
     val who: String
     /** Null when the controls may be used, else why not. */
     val blocked: String?
-    /** The owner's power limit for remote control, null when there is none. */
+    /** The owner's power limit for remote control, percent, null when there is none. */
     val limit: Int?
     /** The own toy (custom patterns, the button turns it on and off); null in someone's room. */
     val own: Toy?
-    fun setLevel(v: Int)
+    fun setLevel(v: Double)
     fun setSpeed(v: Double)
     fun setPattern(p: PatternSpec, restart: Boolean)
     /** Own toy: STOP (off) or turn on. Someone's toy: level 0, never their off. */
@@ -77,11 +86,7 @@ class OwnTarget(private val ui: Ui, private val toy: Toy) : Target {
     override val pattern get() = toy.pattern
     override val presets get() = s.presets
     override val percent get() = toy.percent
-    override val who get() = when (toy.source) {
-        Source.LOCAL -> ui.str(R.string.you_control)
-        Source.INTIFACE -> ui.str(R.string.intiface_controls)
-        Source.REMOTE -> ui.str(R.string.controlled_by, s.remote.chat.nameOf(toy.by) ?: ui.str(R.string.who_someone))
-    }
+    override val who get() = whoText(ui, toy.source, toy.source == Source.LOCAL, s.host.nameOf(toy.by))
     override val blocked get() = when {
         !toy.on -> ui.str(R.string.toy_off_help)
         s.locked(toy) -> ui.str(R.string.locked_help)
@@ -89,7 +94,7 @@ class OwnTarget(private val ui: Ui, private val toy: Toy) : Target {
     }
     override val limit: Int? get() = null
     override val own get() = toy
-    override fun setLevel(v: Int) = s.setLevel(toy, v)
+    override fun setLevel(v: Double) = s.setLevel(toy, v)
     override fun setSpeed(v: Double) = s.setSpeed(toy, v)
     override fun setPattern(p: PatternSpec, restart: Boolean) {
         // A live tweak keeps whoever is in control in control, but it is still the owner's hand: the lock applies.
@@ -100,31 +105,26 @@ class OwnTarget(private val ui: Ui, private val toy: Toy) : Target {
     override fun stop() = s.setOn(toy, !toy.on)
 }
 
-class RoomTarget(private val ui: Ui, private val id: String, info: JSONObject) : Target {
-    private val p = ui.s.peer
-    private val st = p.toyState(id)
-    override val name: String = info.optString("name").ifBlank { ui.str(R.string.toy) }
-    override val on get() = st?.optBoolean("on", true) != false
-    // Numbers are checked in RemoteClient.readState.
-    override val level get() = st?.optInt("level") ?: 0
-    override val speed get() = st?.optDouble("speed", 1.0) ?: 1.0
-    override val pattern get() = st?.optJSONObject("pattern")?.let(PatternSpec::fromJson)
-    override val presets get() = p.presets
-    override val percent get() = st?.optJSONArray("out")?.let { a -> (0 until a.length()).maxOfOrNull { abs(a.optDouble(it, 0.0)) } }
-        ?.let { (it * 100).roundToInt() } ?: 0
-    override val who get() = when (st?.optString("source")) {
-        "intiface" -> ui.str(R.string.intiface_controls)
-        "remote" -> st.optString("by").let { if (it == p.id) ui.str(R.string.you_control) else ui.str(R.string.controlled_by, p.chat.nameOf(it) ?: ui.str(R.string.who_someone)) }
-        else -> ui.str(R.string.owner_controls)
-    }
-    override val blocked get() = p.problem() ?: if (!on) ui.str(R.string.owner_off_help) else null
-    override val limit = info.optInt("cap", 100).takeIf { it < 100 }
+/** A toy in the joined room: shown from the owner's last state, rendered locally; changes go out as `set`. */
+class RoomTarget(private val ui: Ui, info: ToyInfo) : Target {
+    private val g = ui.s.guest
+    private val id = info.id
+    private val st = g.toyState(id)
+    override val name: String = info.name.ifBlank { ui.str(R.string.toy) }
+    override val on get() = st?.on != false
+    override val level get() = st?.level ?: 0.0
+    override val speed get() = st?.speed ?: 1.0
+    override val pattern get() = st?.pattern
+    override val presets get() = g.info?.presets ?: emptyList()
+    override val percent get() = ((st?.render(SystemClock.elapsedRealtime()) ?: 0.0) * 100).roundToInt()
+    override val who get() = whoText(ui, Source.entries.firstOrNull { it.name.lowercase() == st?.src }, st?.src == "remote" && st.by == g.id, st?.by?.let(g::nameOf))
+    override val blocked get() = g.problem() ?: if (!on) ui.str(R.string.owner_off_help) else null
+    override val limit = (info.cap * 100).roundToInt().takeIf { it < 100 }
     override val own: Toy? get() = null
-    private fun send(type: String, put: JSONObject.() -> Unit) = p.sendSoon(JSONObject().put("type", type).put("toy", id).apply(put))
-    override fun setLevel(v: Int) = send("level") { put("level", v) }
-    override fun setSpeed(v: Double) = send("speed") { put("speed", v) }
-    override fun setPattern(p: PatternSpec, restart: Boolean) = send("pattern") { put("pattern", p.toJson()); put("restart", restart) }
-    override fun stop() = p.stopToy(id)
+    override fun setLevel(v: Double) = g.set(id) { put("level", r3(v)) }
+    override fun setSpeed(v: Double) = g.set(id) { put("speed", r3(v)) }
+    override fun setPattern(p: PatternSpec, restart: Boolean) = g.set(id) { put("pattern", p.toJson()) }
+    override fun stop() = g.set(id) { put("level", 0) }
 }
 
 /** A toy in a list: icon, name, one status line, and a switch or state at the end. */
@@ -143,25 +143,29 @@ fun ToyCard(name: String, status: String, onClick: () -> Unit, trailing: @Compos
         }
     }
 
-private fun tempoOf(f: Float) = 0.25 * 16.0.pow(f.toDouble()) // 0.25x .. 4x, middle = 1x
-private fun tempoFrac(speed: Double) = (ln(speed / 0.25) / ln(16.0)).toFloat().coerceIn(0f, 1f)
+/** Slider fraction 0..1 to a value on a log scale [min]..[max], and back. */
+fun logOf(f: Float, min: Double, max: Double) = min * (max / min).pow(f.toDouble())
+fun logFrac(v: Double, min: Double, max: Double) = (ln(v.coerceIn(min, max) / min) / ln(max / min)).toFloat().coerceIn(0f, 1f)
+/** Tempo 0.25x .. 4x, middle = 1x. */
+fun tempoOf(f: Float) = logOf(f, 0.25, 4.0)
+fun tempoFrac(speed: Double) = logFrac(speed, 0.25, 4.0)
 private fun pct(f: Float) = "${(f * 100).roundToInt()}%"
 private fun spd(f: Float) = "%.2fx".format(tempoOf(f))
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ToyScreen(ui: Ui, t: Target, onBack: (() -> Unit)?) {
-    val prefs = ui.act.prefs
-    val key = if (t.own != null) "own" else "peer"
-    var mode by rememberSaveable { mutableIntStateOf(prefs.getInt("$key.mode", 0)) }
-    var fall by rememberSaveable { mutableStateOf(prefs.getBoolean("$key.fall", false)) }
-    var fallSec by rememberSaveable { mutableDoubleStateOf(prefs.getFloat("$key.fallSec", 4f).toDouble()) }
     val s = ui.s
+    val set = s.settings
+    val key = if (t.own != null) "own" else "peer"
+    var mode by rememberSaveable { mutableIntStateOf(set.mode(key)) }
+    var fall by rememberSaveable { mutableStateOf(set.fall(key)) }
+    var fallSec by rememberSaveable { mutableDoubleStateOf(set.fallSeconds(key)) }
     val ok = t.blocked == null
-    val power = t.level / 100f
+    val power = t.level.toFloat()
     val tempo = tempoFrac(t.speed)
-    val fallTo: (Int) -> Unit = { v -> t.setLevel(v) }
-    val setPower = { v: Float -> t.setLevel((v * 100).roundToInt()) }
+    val fallTo: (Double) -> Unit = { v -> t.setLevel(v) }
+    val setPower = { v: Float -> t.setLevel(v.toDouble()) }
     val setTempo = { v: Float -> t.setSpeed(tempoOf(v)) }
     val powerName = stringResource(R.string.power)
     val tempoName = stringResource(R.string.tempo)
@@ -174,8 +178,8 @@ fun ToyScreen(ui: Ui, t: Target, onBack: (() -> Unit)?) {
     /** A power pad stops the falling ball while held and lets it fall from where the finger left it. */
     @Composable
     fun PowerPad(m: PadMode, x: Float, y: Float, label: (Float, Float) -> String, set: (Float, Float) -> Unit, mod: Modifier) =
-        Pad(m, x, y, label, set, mod, ok, sinks = fall, onPress = { s.cancelFall(t.own) }, onRelease = { rx, ry ->
-            if (fall) s.startFall(((if (m == PadMode.H) rx else ry) * 100).roundToInt(), fallSec, t.own, fallTo)
+        Pad(m, x, y, label, set, mod, ok, sinks = fall, onPress = { s.fall.cancel(t.own) }, onRelease = { rx, ry ->
+            if (fall) s.fall.start((if (m == PadMode.H) rx else ry).toDouble(), fallSec, t.own, fallTo)
         })
 
     @Composable
@@ -193,14 +197,14 @@ fun ToyScreen(ui: Ui, t: Target, onBack: (() -> Unit)?) {
         // Right under the header, the same place in every mode: nothing above it changes height.
         // Own toy: STOP turns it off and works even when locked. Someone's toy: STOP is a level 0.
         val turnOn = t.own != null && !t.on
-        BigButton(stringResource(if (turnOn) R.string.turn_on else R.string.stop), { s.cancelFall(t.own); t.stop() }, Modifier.height(72.dp),
-            danger = !turnOn, enabled = t.own != null || s.peer.problem() == null)
+        BigButton(stringResource(if (turnOn) R.string.turn_on else R.string.stop), { s.fall.cancel(t.own); t.stop() }, Modifier.height(72.dp),
+            danger = !turnOn, enabled = t.own != null || s.guest.problem() == null)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill(t.who)
             t.limit?.let { Pill(stringResource(R.string.limit_value, it)) }
         }
         t.blocked?.let { Help(it, color = MaterialTheme.colorScheme.error) }
-        Segments(stringArrayResource(R.array.modes).toList(), mode, { mode = it; prefs.edit { putInt("$key.mode", it) } }, ok)
+        Segments(stringArrayResource(R.array.modes).toList(), mode, { mode = it; set.setMode(key, it) }, ok)
 
         when (mode) {
             0 -> {
@@ -223,11 +227,11 @@ fun ToyScreen(ui: Ui, t: Target, onBack: (() -> Unit)?) {
             }
         }
         Segments(listOf(stringResource(R.string.steady_power), stringResource(R.string.falling_power)), if (fall) 1 else 0, { i ->
-            fall = i == 1; prefs.edit { putBoolean("$key.fall", fall) }
-            if (fall) s.startFall(t.level, fallSec, t.own, fallTo) else s.cancelFall(t.own) // a resting ball falls at once
+            fall = i == 1; set.setFall(key, fall)
+            if (fall) s.fall.start(t.level, fallSec, t.own, fallTo) else s.fall.cancel(t.own) // a resting ball falls at once
         }, ok)
         if (fall) Tweak(stringResource(R.string.fall_time), fallSec, 1.0, 60.0, log = true, fmt = { "%.1f s".format(it) }, enabled = ok) {
-            fallSec = it; prefs.edit { putFloat("$key.fallSec", it.toFloat()) }
+            fallSec = it; set.setFallSeconds(key, it)
         }
 
         Section(stringResource(R.string.pattern))
@@ -240,9 +244,8 @@ fun ToyScreen(ui: Ui, t: Target, onBack: (() -> Unit)?) {
 /** Slider over [min, max], optionally logarithmic. */
 @Composable
 private fun Tweak(label: String, value: Double, min: Double, max: Double, log: Boolean = false, fmt: (Double) -> String, enabled: Boolean, set: (Double) -> Unit) {
-    fun of(f: Float) = if (log) min * (max / min).pow(f.toDouble()) else min + f * (max - min)
-    val f = (if (log) ln(value.coerceIn(min, max) / min) / ln(max / min) else (value - min) / (max - min)).toFloat().coerceIn(0f, 1f)
-    LabeledSlider(label, fmt(value), f, { set(of(it)) }, enabled = enabled)
+    val f = if (log) logFrac(value, min, max) else ((value - min) / (max - min)).toFloat().coerceIn(0f, 1f)
+    LabeledSlider(label, fmt(value), f, { set(if (log) logOf(it, min, max) else min + it * (max - min)) }, enabled = enabled)
 }
 
 @Composable
@@ -260,7 +263,7 @@ private fun PatternEditor(ui: Ui, t: Target, enabled: Boolean) {
     Tweak(stringResource(R.string.duty), p.duty, 0.02, 0.98, fmt = percent, enabled = enabled) { v -> tweak { it.copy(duty = v) } }
     Tweak(stringResource(R.string.steps), p.steps.toDouble(), 1.0, 12.0, fmt = { "${it.roundToInt()}" }, enabled = enabled) { v -> tweak { it.copy(steps = v.roundToInt()) } }
     Text(stringResource(R.string.envelope), style = MaterialTheme.typography.labelLarge)
-    Chips(stringArrayResource(R.array.envelopes).toList(), p.envelope.ordinal, { i -> tweak { it.copy(envelope = Envelope.entries[i]) } }, enabled)
+    Chips(stringArrayResource(R.array.envelopes).toList(), p.envelope.ordinal, { i -> tweak { it.copy(envelope = Swell.entries[i]) } }, enabled)
     Tweak(stringResource(R.string.envelope_period), p.envelopePeriod, 2.0, 300.0, log = true, fmt = { "%.0f s".format(it) }, enabled = enabled) { v -> tweak { it.copy(envelopePeriod = v) } }
     Tweak(stringResource(R.string.envelope_depth), p.depth, 0.0, 1.0, fmt = percent, enabled = enabled) { v -> tweak { it.copy(depth = v) } }
     Tweak(stringResource(R.string.jitter), p.jitter, 0.0, 1.0, fmt = percent, enabled = enabled) { v -> tweak { it.copy(jitter = v) } }

@@ -2,6 +2,7 @@ package io.github.apxxplug.ui
 
 import android.content.ComponentName
 import android.content.Intent
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
@@ -30,22 +31,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
 import io.github.apxxplug.BuildConfig
 import io.github.apxxplug.ControlService
 import io.github.apxxplug.R
-import io.github.apxxplug.remote.RemoteLink
+import io.github.apxxplug.remote.Wire
 import kotlin.math.roundToInt
 
 const val REPO_URL = "https://github.com/apxxplug/apxxplug"
 /** Device name Intiface knows the toy by: it maps this name to the omobo protocol. */
 const val INTIFACE_ID = "APxxPlug"
-const val INTIFACE_URL = "ws://127.0.0.1:54817"
 
 @Composable
 fun OptionsScreen(ui: Ui) = Page {
@@ -64,13 +64,13 @@ fun OptionsScreen(ui: Ui) = Page {
 
     Section(stringResource(R.string.intiface))
     Help(stringResource(R.string.intiface_help))
-    var url by rememberSaveable { mutableStateOf(act.prefs.getString("url", INTIFACE_URL)!!) }
+    var url by rememberSaveable { mutableStateOf(s.settings.intifaceUrl) }
     Field(url, { url = it }, stringResource(R.string.intiface_address), enabled = !s.intiface.wanted, keyboard = KeyboardType.Uri)
     TonalButton(stringResource(if (s.intiface.wanted) R.string.disconnect else R.string.connect), {
         if (s.intiface.wanted) s.intiface.disconnect()
         else {
-            act.prefs.edit { putString("url", url.trim()) }
-            s.intiface.connect(url.trim(), INTIFACE_ID, act.deviceAddress())
+            s.settings.intifaceUrl = url.trim()
+            s.intiface.connect(url.trim(), INTIFACE_ID, s.settings.deviceAddress)
         }
     })
     Help(s.intiface.status)
@@ -100,24 +100,26 @@ fun OptionsScreen(ui: Ui) = Page {
 @Composable
 private fun Connection(ui: Ui) {
     val s = ui.s
-    SavedField(s.pageUrl, s::setPageUrl, stringResource(R.string.page_url), placeholder = ControlService.DEFAULT_PAGE)
+    val set = s.settings
+    SavedField(set.pageUrl, s::setPageUrl, stringResource(R.string.page_url), placeholder = ControlService.DEFAULT_PAGE)
     Text(stringResource(R.string.mqtt_servers), style = MaterialTheme.typography.labelLarge)
-    if (s.brokers.isEmpty()) Help(stringResource(R.string.servers_default))
-    for (b in s.brokers) Row(verticalAlignment = Alignment.CenterVertically) {
+    val brokers = set.brokers
+    if (brokers.isEmpty()) Help(stringResource(R.string.servers_default))
+    for (b in brokers) Row(verticalAlignment = Alignment.CenterVertically) {
         Text(b, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        IconButton({ s.setBrokers(s.brokers - b, s.alsoAnnounce) }) { Ico(R.drawable.ic_close, stringResource(R.string.remove)) }
+        IconButton({ s.setBrokers(brokers - b, set.alsoAnnounce) }) { Ico(R.drawable.ic_close, stringResource(R.string.remove)) }
     }
     var add by rememberSaveable { mutableStateOf("") }
-    if (s.brokers.size < RemoteLink.MAX_SERVERS) Field(add, { add = it }, stringResource(R.string.add_server), placeholder = "wss://…/mqtt", keyboard = KeyboardType.Uri, trailing = {
+    if (brokers.size < Wire.MAX_SERVERS) Field(add, { add = it }, stringResource(R.string.add_server), placeholder = "wss://…/mqtt", keyboard = KeyboardType.Uri, trailing = {
         IconButton({
             val v = add.trim()
-            if (!RemoteLink.isBroker(v)) ui.act.toast(ui.str(R.string.bad_server))
-            else { s.setBrokers(s.brokers + v, s.alsoAnnounce); add = "" }
+            if (!Wire.isBroker(v)) ui.act.toast(ui.str(R.string.bad_server))
+            else { s.setBrokers(brokers + v, set.alsoAnnounce); add = "" }
         }) { Ico(R.drawable.ic_add, stringResource(R.string.add)) }
     })
     Help(stringResource(R.string.servers_help))
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(s.alsoAnnounce, { s.setBrokers(s.brokers, it) }, enabled = s.brokers.isNotEmpty())
+        Checkbox(set.alsoAnnounce, { s.setBrokers(brokers, it) }, enabled = brokers.isNotEmpty())
         Text(stringResource(R.string.also_announce), style = MaterialTheme.typography.bodyLarge)
     }
     Help(stringResource(R.string.also_announce_help))
@@ -143,14 +145,14 @@ private fun Accents(ui: Ui) {
     var picking by rememberSaveable { mutableStateOf(custom) }
     Text(stringResource(R.string.accent), style = MaterialTheme.typography.labelLarge)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (materialYou) Swatch(Brush.sweepGradient(listOf(Color(0xFFEC407A), Color(0xFFFFA726), Color(0xFF66BB6A), Color(0xFF42A5F5), Color(0xFFAB47BC), Color(0xFFEC407A))),
+        if (materialYou) Swatch(Brush.sweepGradient(listOf(ACCENT_DEFAULT, 0xFFFFA726.toInt(), 0xFF66BB6A.toInt(), 0xFF42A5F5.toInt(), 0xFFAB47BC.toInt(), ACCENT_DEFAULT).map { Color(it) }),
             act.accent == ACCENT_YOU, stringResource(R.string.material_you)) { picking = false; act.pickAccent(ACCENT_YOU) }
-        for (c in ACCENTS) Swatch(Brush.linearGradient(listOf(Color(c), Color(c))), act.accent == c && !picking, null) { picking = false; act.pickAccent(c) }
+        for (c in ACCENTS) Swatch(SolidColor(Color(c)), act.accent == c && !picking, null) { picking = false; act.pickAccent(c) }
         val own = if (custom) Color(act.accent) else MaterialTheme.colorScheme.surfaceContainerHighest
-        Swatch(Brush.linearGradient(listOf(own, own)), picking, stringResource(R.string.custom_color), R.drawable.ic_add) { picking = true }
+        Swatch(SolidColor(own), picking, stringResource(R.string.custom_color), R.drawable.ic_add) { picking = true }
     }
     if (picking) {
-        val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(if (custom) act.accent else ACCENT_DEFAULT, it) }
+        val hsv = FloatArray(3).also { AndroidColor.colorToHSV(if (custom) act.accent else ACCENT_DEFAULT, it) }
         LabeledSlider(stringResource(R.string.hue), "${hsv[0].roundToInt()}°", hsv[0] / 360f, {
             act.pickAccent(Color.hsv(it * 359.9f, hsv[1].coerceAtLeast(0.2f), 0.9f).toArgb())
         })

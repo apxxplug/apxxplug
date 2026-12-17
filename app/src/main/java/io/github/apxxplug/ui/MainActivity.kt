@@ -31,20 +31,21 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.core.content.edit
 import androidx.core.net.toUri
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import io.github.apxxplug.ControlService
 import io.github.apxxplug.R
-import io.github.apxxplug.remote.RemoteClient
+import io.github.apxxplug.Prefs
+import io.github.apxxplug.remote.Link
+import io.github.apxxplug.remote.Wire
 
 /** Tabs: own toys, share them, control someone else's, options. */
 class MainActivity : ComponentActivity() {
     /** Something the user can fix. Not [ok]: [warning] above every tab with a [fix] button; [label] = row in Options. */
     class Check(@StringRes val warning: Int, @StringRes val fixLabel: Int, val ok: Boolean, @StringRes val label: Int? = null, val fix: () -> Unit)
 
-    val prefs by lazy { getSharedPreferences(ControlService.PREFS, MODE_PRIVATE) }
+    private val settings by lazy { Prefs(this) }
     private var service by mutableStateOf<ControlService?>(null)
     /** Bumped once per frame when the service changed: screens reading [Ui.s] recompose. */
     var version by mutableIntStateOf(0); private set
@@ -53,8 +54,8 @@ class MainActivity : ComponentActivity() {
     var accent by mutableIntStateOf(ACCENT_DEFAULT); private set
     var checks by mutableStateOf(emptyList<Check>()); private set
     /** A room that needs a password: the Control tab asks for it. */
-    var askPassword by mutableStateOf<RemoteClient.Link?>(null)
-    private var pendingLink: Pair<RemoteClient.Link, String?>? = null
+    var askPassword by mutableStateOf<Link?>(null)
+    private var pendingLink: Pair<Link, String?>? = null
     private var renderQueued = false
     private var checkedKey: String? = "-"
 
@@ -82,9 +83,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        tab = prefs.getInt("tab", TAB_TOYS)
-        themeMode = prefs.getInt("theme", THEME_SYSTEM)
-        accent = prefs.getInt("accent", ACCENT_DEFAULT)
+        tab = settings.tab
+        themeMode = settings.theme
+        accent = settings.accent
         setContent {
             val s = service
             val ui = remember(s) { s?.let { Ui(it, this) } }
@@ -120,7 +121,7 @@ class MainActivity : ComponentActivity() {
         service?.let { s ->
             s.listener = null
             s.onQuit = null
-            if (s.peer.wanted && !s.peer.joining) s.peer.stop() // only browsing the list: no need in background
+            if (s.guest.wanted && !s.guest.joining) s.guest.stop() // only browsing the list: no need in background
         }
         if (bound) unbindService(connection) // also when stopped before the service connected
         bound = false
@@ -141,8 +142,8 @@ class MainActivity : ComponentActivity() {
 
     /** Android stops showing the dialog after the user said no twice: then only the app's settings page can grant it. */
     private fun askPermissions(missing: List<String>, byUser: Boolean = false) {
-        if (byUser && prefs.getBoolean("askedPerm", false) && missing.none { shouldShowRequestPermissionRationale(it) }) return openAppSettings()
-        prefs.edit { putBoolean("askedPerm", true) }
+        if (byUser && settings.askedPermission && missing.none { shouldShowRequestPermissionRationale(it) }) return openAppSettings()
+        settings.askedPermission = true
         permissionAsk.launch(missing.toTypedArray())
     }
 
@@ -165,7 +166,7 @@ class MainActivity : ComponentActivity() {
             Check(R.string.radio_bt_off, R.string.turn_on, missing.isNotEmpty() || bt?.isEnabled != false) {
                 try { startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) } catch (_: Exception) { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
             },
-            Check(R.string.warn_internet, R.string.settings, s == null || s.online || !(s.remote.wanted || s.peer.wanted)) {
+            Check(R.string.warn_internet, R.string.settings, s == null || s.online || !(s.host.wanted || s.guest.wanted)) {
                 startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS))
             },
             Check(R.string.warn_battery, R.string.fix, getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName), R.string.battery_ok) {
@@ -183,15 +184,15 @@ class MainActivity : ComponentActivity() {
 
     fun showTab(i: Int) {
         tab = i
-        prefs.edit { putInt("tab", i) }
+        settings.tab = i
         val s = service ?: return
-        val p = s.peer
-        if (i == TAB_CONTROL && !p.wanted) p.browse(s.brokers)
+        val p = s.guest
+        if (i == TAB_CONTROL && !p.wanted) p.browse(s.settings.brokers)
         if (i != TAB_CONTROL && p.wanted && !p.joining) p.stop()
     }
 
-    fun pickTheme(v: Int) { themeMode = v; prefs.edit { putInt("theme", v) } }
-    fun pickAccent(v: Int) { accent = v; prefs.edit { putInt("accent", v) } }
+    fun pickTheme(v: Int) { themeMode = v; settings.theme = v }
+    fun pickAccent(v: Int) { accent = v; settings.accent = v }
 
     // ---- links ----
 
@@ -202,7 +203,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun takeText(text: String, quiet: Boolean): Boolean {
-        val l = RemoteClient.parseLink(text)
+        val l = Wire.parseLink(text)
         if (l == null) { if (!quiet) toast(getString(R.string.not_link)); return false }
         showTab(TAB_CONTROL)
         join(l, null)
@@ -210,12 +211,12 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Joins at once with a key; a password room asks for the password first. */
-    fun join(l: RemoteClient.Link, password: String?) {
+    fun join(l: Link, password: String?) {
         val s = service ?: run { pendingLink = l to password; return }
         if (l.key == null && password.isNullOrEmpty()) { askPassword = l; return }
         askPassword = null
-        s.cancelFall(null) // a ball still falling for the last room must not send to this one
-        s.peer.join(l.room, l.key, password, l.brokers, l.check)
+        s.fall.cancel(null) // a ball still falling for the last room must not send to this one
+        s.guest.join(l, password)
     }
 
     fun scan() = scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt(getString(R.string.scan_prompt))
@@ -235,7 +236,7 @@ class MainActivity : ComponentActivity() {
     private fun render() {
         val s = service ?: return
         // System calls only when Bluetooth, network or sharing changed, or once a second.
-        val key = "${s.bluetoothOn}|${s.online}|${s.remote.wanted}|${s.peer.wanted}"
+        val key = "${s.bluetoothOn}|${s.online}|${s.host.wanted}|${s.guest.wanted}"
         val now = SystemClock.elapsedRealtime()
         if (key != checkedKey || now - checkedAt > 1000) { checkedKey = key; checkedAt = now; updateChecks() }
         version++
@@ -252,10 +253,4 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), getString(R.string.send_link)))
 
     fun open(url: String) = try { startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } catch (_: Exception) {}
-
-    /** Stable per-install address: Intiface keys saved device settings on it. */
-    fun deviceAddress(): String = prefs.getString("address", null) ?: buildString {
-        val r = java.security.SecureRandom()
-        repeat(12) { append("0123456789ABCDEF"[r.nextInt(16)]) }
-    }.also { prefs.edit { putString("address", it) } }
 }

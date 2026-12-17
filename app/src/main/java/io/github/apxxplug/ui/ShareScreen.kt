@@ -45,7 +45,8 @@ const val MIN_PASSWORD = 8
 @Composable
 fun ShareScreen(ui: Ui) = Page {
     val s = ui.s
-    val r = s.remote
+    val r = s.host
+    val set = s.settings
     val password = rememberTextFieldState()
     /** Password of the running share: a different one takes the next link. */
     var sharedWith by rememberSaveable { mutableStateOf("") }
@@ -54,7 +55,7 @@ fun ShareScreen(ui: Ui) = Page {
     /** Null = keep the saved room's password. False when the password is too short. */
     fun start(fresh: Boolean): Boolean {
         val pw = password.text.toString().ifEmpty { null }
-        if (pw != null && pw.length < MIN_PASSWORD) { ui.act.toast(ui.act.resources.getQuantityString(R.plurals.password_short, MIN_PASSWORD, MIN_PASSWORD)); return false }
+        if (pw != null && pw.codePointCount(0, pw.length) < MIN_PASSWORD) { ui.act.toast(ui.act.resources.getQuantityString(R.plurals.password_short, MIN_PASSWORD, MIN_PASSWORD)); return false }
         s.startRemote(fresh, pw)
         sharedWith = password.text.toString()
         return true
@@ -62,12 +63,12 @@ fun ShareScreen(ui: Ui) = Page {
     fun newLink() { if (start(true)) ui.act.toast(ui.str(R.string.new_link_done)) }
 
     PageTitle(stringResource(R.string.tab_share))
-    BigButton(stringResource(if (r.wanted) R.string.share_stop else R.string.share_start), { if (r.wanted) s.stopRemote() else if (start(false)) s.turnOnShared() },
+    BigButton(stringResource(if (r.wanted) R.string.share_stop else R.string.share_start), { if (r.wanted) s.stopRemote() else start(false) },
         icon = R.drawable.ic_share)
     Help(when {
         !r.wanted -> stringResource(R.string.share_help)
-        r.connected && r.controllers == 0 -> stringResource(R.string.nobody_controlling)
-        r.connected -> pluralStringResource(R.plurals.people_controlling, r.controllers, r.controllers)
+        r.connected && r.guests.isEmpty() -> stringResource(R.string.nobody_controlling)
+        r.connected -> pluralStringResource(R.plurals.people_controlling, r.guests.size, r.guests.size)
         else -> r.status
     })
     s.shareLink()?.takeIf { r.wanted }?.let { link ->
@@ -85,7 +86,7 @@ fun ShareScreen(ui: Ui) = Page {
     }
 
     NameField(ui)
-    SavedField(s.description, s::setDescription, stringResource(R.string.description), singleLine = false)
+    SavedField(set.description, s::setDescription, stringResource(R.string.description), singleLine = false)
 
     Section(stringResource(R.string.shared_toys))
     for (t in s.toys) {
@@ -93,23 +94,23 @@ fun ShareScreen(ui: Ui) = Page {
             Checkbox(t.shared, { s.setShared(t, it) })
             Text(t.name, style = MaterialTheme.typography.bodyLarge)
         }
-        LabeledSlider(stringResource(R.string.power_limit), "${t.cap}%", t.cap / 100f, { s.setCap(t, (it * 100).roundToInt()) }, enabled = t.shared,
+        LabeledSlider(stringResource(R.string.power_limit), "${(t.cap * 100).roundToInt()}%", t.cap.toFloat(), { s.setCap(t, (it * 100).roundToInt()) }, enabled = t.shared,
             modifier = Modifier.padding(start = 48.dp))
     }
 
     Section(stringResource(R.string.access))
     PasswordField(password, stringResource(R.string.password))
     Help(stringResource(if (r.wanted && password.text.toString() != sharedWith) R.string.password_next_link else R.string.password_help))
-    SwitchRow(stringResource(R.string.public_list), s.listedPublic, { on ->
+    SwitchRow(stringResource(R.string.public_list), set.listedPublic, { on ->
         // The list carried the key: anyone may have kept it. Offer to shut them out.
-        if (!on && s.listedPublic && r.wanted && r.room?.keyInLink != null) unlistAsk = true
+        if (!on && set.listedPublic && r.wanted && r.room?.linkKey != null) unlistAsk = true
         s.setListedPublic(on)
     })
     Help(stringResource(R.string.public_list_help))
-    if (s.listedPublic && s.brokers.isNotEmpty() && !s.alsoAnnounce) Help(stringResource(R.string.own_servers_only), color = MaterialTheme.colorScheme.error)
-    LabeledSlider(stringResource(R.string.people_at_once), if (s.maxControllers == 0) stringResource(R.string.no_limit) else "${s.maxControllers}",
-        s.maxControllers / 10f, { s.setMaxControllers((it * 10).roundToInt()) }, steps = 9)
-    SwitchRow(stringResource(R.string.lock_label), s.lockWhenControlled, s::setLock)
+    if (set.listedPublic && set.brokers.isNotEmpty() && !set.alsoAnnounce) Help(stringResource(R.string.own_servers_only), color = MaterialTheme.colorScheme.error)
+    LabeledSlider(stringResource(R.string.people_at_once), if (set.maxControllers == 0) stringResource(R.string.no_limit) else "${set.maxControllers}",
+        set.maxControllers / 10f, { s.setMaxControllers((it * 10).roundToInt()) }, steps = 9)
+    SwitchRow(stringResource(R.string.lock_label), set.lockWhenControlled, s::setLock)
     Help(stringResource(R.string.lock_help))
 
     if (unlistAsk) AlertDialog(

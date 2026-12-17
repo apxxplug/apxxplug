@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.compositeOver
@@ -32,7 +33,6 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.min
@@ -83,21 +83,22 @@ fun Pad(
     val style = MaterialTheme.typography.bodyLarge
 
     val axis = if (mode == PadMode.H) vx else vy
+    fun snap(v: Float) = if (steps > 0) (v * (steps + 1)).roundToInt() / (steps + 1f) else v
+    /** Ball radius: half the track's thickness, a fixed size on the 2D pad. */
+    fun radius(w: Float, h: Float, density: Float) = when (mode) { PadMode.H -> h / 2; PadMode.V -> w / 2; PadMode.XY -> 28 * density }
     Canvas(modifier.semantics {
         contentDescription = text
         if (mode != PadMode.XY) {
             progressBarRangeInfo = ProgressBarRangeInfo(axis, 0f..1f, steps)
             if (enabled) setProgress { raw ->
-                val v = if (steps > 0) Math.round(raw * (steps + 1)) / (steps + 1f) else raw
+                val v = snap(raw)
                 press() // a power pad: stop the falling ball first, like a finger
                 if (mode == PadMode.H) change(v, vy) else change(vx, v); true
             }
         }
     }.pointerInput(mode, steps, grabAtOnce) {
-        fun snap(v: Float) = if (steps > 0) Math.round(v * (steps + 1)) / (steps + 1f) else v
-        fun radius(s: IntSize) = when (mode) { PadMode.H -> s.height / 2f; PadMode.V -> s.width / 2f; PadMode.XY -> 28.dp.toPx() }
         fun move(p: Offset) {
-            val r = radius(size)
+            val r = radius(size.width.toFloat(), size.height.toFloat(), density)
             val nx = snap(((p.x - r) / (size.width - 2 * r)).coerceIn(0f, 1f))
             val ny = snap((1 - (p.y - r) / (size.height - 2 * r)).coerceIn(0f, 1f))
             val ticks = if (steps > 0) steps + 1 else 10 // a tick per stop, or per 10 %
@@ -138,13 +139,13 @@ fun Pad(
         }
     }) {
         val w = size.width; val h = size.height
-        val r = when (mode) { PadMode.H -> h / 2; PadMode.V -> w / 2; PadMode.XY -> 28.dp.toPx() }
+        val r = radius(w, h, density)
         val corner = CornerRadius(if (mode == PadMode.XY) 24.dp.toPx() else min(w, h) / 2)
         drawRoundRect(track, cornerRadius = corner)
         val cx = if (mode == PadMode.V) w / 2 else r + vx * (w - 2 * r)
         val cy = if (mode == PadMode.H) h / 2 else h - r - vy * (h - 2 * r)
         // Fill and glow stay inside the track shape.
-        val shape = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, w, h, corner)) }
+        val shape = Path().apply { addRoundRect(RoundRect(0f, 0f, w, h, corner)) }
         clipPath(shape) {
             val line = 2.dp.toPx()
             when (mode) {

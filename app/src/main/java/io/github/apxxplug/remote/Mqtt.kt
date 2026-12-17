@@ -3,13 +3,14 @@ package io.github.apxxplug.remote
 import java.io.ByteArrayOutputStream
 
 /**
- * Just enough MQTT 3.1.1 for one room: CONNECT, SUBSCRIBE, PUBLISH QoS 0 (+ retain, to clear old retained data),
+ * Just enough MQTT 3.1.1 for rooms: CONNECT, SUBSCRIBE, PUBLISH QoS 0 (+ retain, to clear old retained data),
  * PINGREQ, DISCONNECT. Transport is a WebSocket ("mqtt" subprotocol). Public brokers (HiveMQ, EMQX)
  * send one packet per frame, others may pack several or split one: [Reader] handles both.
  * The web page has the same codec in JS.
  */
 object Mqtt {
-    class Publish(val topic: String, val payload: ByteArray)
+    /** [retain] = a stored message the broker hands to a new subscriber: rooms drop those. */
+    class Publish(val topic: String, val payload: ByteArray, val retain: Boolean)
 
     fun connect(clientId: String, keepAliveS: Int): ByteArray {
         val body = ByteArrayOutputStream()
@@ -57,7 +58,8 @@ object Mqtt {
         return packet(0x30 or (if (retain) 1 else 0), body.toByteArray())
     }
 
-    const val MAX_PACKET = 1_000_000
+    /** Nothing of ours is near this (largest payload 16412 bytes): bigger packets are not buffered. */
+    const val MAX_PACKET = 32_768
     val PINGREQ = byteArrayOf(0xC0.toByte(), 0)
     val DISCONNECT = byteArrayOf(0xE0.toByte(), 0)
 
@@ -70,6 +72,7 @@ object Mqtt {
     fun parsePublish(frame: ByteArray): Publish? {
         if (type(frame) != 3) return null
         val qos = (frame[0].toInt() shr 1) and 3
+        val retain = frame[0].toInt() and 1 == 1
         var i = 1
         var len = 0; var mul = 1
         while (true) {
@@ -86,7 +89,7 @@ object Mqtt {
         i += tl
         if (qos > 0) i += 2 // packet id; we only subscribe at QoS 0, kept for safety
         if (i > frame.size) return null
-        return Publish(topic, frame.copyOfRange(i, frame.size))
+        return Publish(topic, frame.copyOfRange(i, frame.size), retain)
     }
 
     private fun packet(header: Int, body: ByteArray): ByteArray {

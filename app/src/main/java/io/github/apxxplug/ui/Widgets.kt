@@ -34,6 +34,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.SegmentedButton
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.apxxplug.R
+import io.github.apxxplug.remote.Names
 import kotlinx.coroutines.delay
 
 // Spacing scale: 4 / 8 / 12 / 16 / 24 dp. Pages: 16 dp sides, 12 dp between items, sections 24 dp apart.
@@ -86,7 +88,7 @@ fun Help(text: String, modifier: Modifier = Modifier, color: Color = MaterialThe
     Text(text, modifier, color = color, style = MaterialTheme.typography.bodySmall)
 
 @Composable
-fun Ico(@DrawableRes id: Int, description: String?, modifier: Modifier = Modifier, tint: Color = androidx.compose.material3.LocalContentColor.current) =
+fun Ico(@DrawableRes id: Int, description: String?, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) =
     Icon(painterResource(id), description, modifier, tint)
 
 /** Strong red in both themes: the dark scheme's error is a pale salmon, too soft for STOP. */
@@ -202,23 +204,19 @@ fun lineField() = TextFieldDefaults.colors(
     disabledContainerColor = Color.Transparent, errorContainerColor = Color.Transparent,
 )
 
-/** Field that saves a moment after typing stops, not on every key. */
+/** Field that saves a moment after typing stops, not on every key. [trailing] gets a setter for the text. */
 @Composable
 fun SavedField(saved: String, save: (String) -> Unit, label: String, singleLine: Boolean = true, placeholder: String? = null,
-               trailing: (@Composable () -> Unit)? = null) {
+               trailing: (@Composable (set: (String) -> Unit) -> Unit)? = null) {
     var text by rememberSaveable { mutableStateOf(saved) }
     LaunchedEffect(text) { delay(700); if (text != saved) save(text) }
-    Field(text, { text = it }, label, singleLine = singleLine, placeholder = placeholder, trailing = trailing)
+    Field(text, { text = it }, label, singleLine = singleLine, placeholder = placeholder, trailing = trailing?.let { t -> { t { text = it } } })
 }
 
 /** "Your name", with a dice inside the field for a random one. */
 @Composable
-fun NameField(ui: Ui) {
-    var text by rememberSaveable { mutableStateOf(ui.s.name) }
-    LaunchedEffect(text) { delay(700); if (text.isNotBlank() && text != ui.s.name) ui.s.setName(text) }
-    Field(text, { text = it }, stringResource(R.string.your_name), trailing = {
-        IconButton({ text = io.github.apxxplug.remote.RemoteLink.randomName() }) { Ico(R.drawable.ic_dice, stringResource(R.string.random_name)) }
-    })
+fun NameField(ui: Ui) = SavedField(ui.s.settings.name, { if (it.isNotBlank()) ui.s.setName(it) }, stringResource(R.string.your_name)) { set ->
+    IconButton({ set(Names.random()) }) { Ico(R.drawable.ic_dice, stringResource(R.string.random_name)) }
 }
 
 /** Small rounded label: status, who controls, people. */
