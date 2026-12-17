@@ -70,6 +70,17 @@ class Toy(val id: String, val name: String, val kind: String, val features: List
         return out
     }
 
+    /** The level the toy really runs at: Intiface's or a controller's direct output, or the level under the power limit. */
+    val effectiveLevel get() = direct?.maxOfOrNull { abs(it) } ?: if (source == Source.REMOTE) level.coerceAtMost(cap) else level
+
+    /** The owner takes over: go on from what the toy really does, never jump above it to a level a limit or Intiface held back. */
+    fun takeBack() {
+        level = effectiveLevel
+        direct = null
+        source = Source.LOCAL
+        by = null
+    }
+
     /** Highest output in percent, for status lines. */
     val percent get() = ((out.maxOfOrNull { abs(it) } ?: 0.0) * 100).roundToInt()
 

@@ -81,7 +81,7 @@ class OwnTarget(private val ui: Ui, private val toy: Toy) : Target {
     private val s = ui.s
     override val name get() = toy.name
     override val on get() = toy.on
-    override val level get() = toy.level
+    override val level get() = toy.effectiveLevel
     override val speed get() = toy.speed
     override val pattern get() = toy.pattern
     override val presets get() = s.presets

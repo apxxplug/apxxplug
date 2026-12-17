@@ -152,6 +152,7 @@ class ControlService : Service(), RoomHost.Toys {
 
     private fun take(t: Toy, from: Source, by: String?) {
         if (from != Source.LOCAL && fall.toy === t) fall.end() // the owner's sinking ball must not take control back
+        if (from == Source.LOCAL && t.source != Source.LOCAL) t.takeBack()
         if (from != t.source) t.direct = null // per-feature output belongs to whoever set it: no other source runs on with it uncapped
         t.source = from
         t.by = by

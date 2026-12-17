@@ -16,5 +16,6 @@ class Chat {
     /** [total] when the chat was last open: kept here, so a new screen or rotation keeps the unread count. */
     var seen = 0
     fun add(l: ChatLine) { lines.addLast(l); if (l.event == null) total++; if (lines.size > 200) lines.removeFirst() }
-    fun clear() = lines.clear()
+    /** A new room: no lines and nothing unread. */
+    fun clear() { lines.clear(); total = 0; seen = 0 }
 }

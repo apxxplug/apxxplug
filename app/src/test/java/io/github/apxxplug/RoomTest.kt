@@ -1,6 +1,8 @@
 package io.github.apxxplug
 
 import io.github.apxxplug.remote.Bucket
+import io.github.apxxplug.remote.Chat
+import io.github.apxxplug.remote.ChatLine
 import io.github.apxxplug.remote.Crypto
 import io.github.apxxplug.remote.Guests
 import io.github.apxxplug.remote.Link
@@ -309,5 +311,30 @@ class RoomTest {
             .put("ph", 1.0).put("pattern", PatternSpec(shape = Shape.SAW_UP, period = 4.0).toJson()))), 10_000).toys[0]
         assertEquals(0.5 * 0.25, st.render(10_000), 1e-12)
         assertEquals(0.5 * 0.75, st.render(11_000), 1e-12) // 1 s at speed 2 = 2 s of pattern
+    }
+
+    @Test
+    fun ownerTakesOverAtTheRealLevel() {
+        // A controller under a 30 % limit, the toy's level left at 100 % from before: the owner goes on at 30 %, not 100 %.
+        val t = toy("vibrate").apply { on = true; level = 1.0; cap = 0.3; source = Source.REMOTE; by = "c" }
+        assertEquals(0.3, t.effectiveLevel, 0.0)
+        t.takeBack()
+        assertEquals(0.3, t.level, 0.0); assertEquals(Source.LOCAL, t.source); assertNull(t.by)
+        // Intiface drove 40 % directly over a stale own level of 90 %: the owner goes on at 40 %.
+        val i = toy("vibrate").apply { on = true; level = 0.9; source = Source.INTIFACE; direct = doubleArrayOf(0.4) }
+        assertEquals(0.4, i.effectiveLevel, 0.0)
+        i.takeBack()
+        assertEquals(0.4, i.level, 0.0); assertNull(i.direct)
+    }
+
+    @Test
+    fun chatClearResetsUnread() {
+        val c = Chat()
+        repeat(3) { c.add(ChatLine("a", "A", "hi", false)) }
+        c.seen = 1
+        c.clear()
+        assertEquals(0, c.total - c.seen)
+        c.add(ChatLine("a", "A", "hi", false))
+        assertEquals(1, c.total - c.seen) // the next room counts from zero
     }
 }
