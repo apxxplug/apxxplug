@@ -147,7 +147,7 @@ class ControlService : Service(), RoomHost.Toys {
     private val tick = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
-            var moved = guest.moving // a toy in the joined room plays: its level is drawn here
+            var moved = false
             var crossed = false // wake lock and published state must see 0 <-> on
             for (t in toys) {
                 val before = t.percent

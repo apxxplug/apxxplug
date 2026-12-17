@@ -18,7 +18,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -31,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import io.github.apxxplug.R
 import io.github.apxxplug.remote.Link
 import io.github.apxxplug.remote.Wire
+import kotlinx.coroutines.delay
 
 @Composable
 fun ControlScreen(ui: Ui) = Page {
@@ -90,6 +95,13 @@ private fun Room(ui: Ui) {
     val toys = info?.toys ?: emptyList()
     val open = toys.singleOrNull() ?: toys.firstOrNull { it.id == selected }
     val problem = p.problem()
+    // A playing toy's level is drawn here from its pattern: redraw while this screen shows (frames stop in the
+    // background), so nothing in the service runs for it.
+    if (p.moving) {
+        var frame by remember { mutableLongStateOf(0L) }
+        LaunchedEffect(Unit) { while (true) { delay(50); withFrameMillis { frame = it } } }
+        frame
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(info?.name ?: stringResource(R.string.connecting), style = MaterialTheme.typography.headlineSmall)

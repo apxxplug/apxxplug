@@ -145,7 +145,7 @@ class RoomGuest(private val ctx: Context, private val main: Handler, private val
 
     fun toyState(id: String) = state?.toys?.firstOrNull { it.id == id }
     fun nameOf(id: String) = state?.ctl?.firstOrNull { it.id == id }?.name
-    /** Some toy plays here: the screen redraws its level often. */
+    /** Some toy plays here: the room screen redraws its level often while it shows. */
     val moving get() = state?.toys?.any { it.on && (it.level > 0 || it.out.any { v -> v != 0.0 }) } == true
 
     /** A change to one toy (level, speed, pattern): merged into its pending `set`, sent at most every 80 ms. */
