@@ -74,7 +74,7 @@ data class PatternSpec(
     companion object {
         /** Lenient, within the protocol's ranges: missing fields and unknown names fall back to defaults, numbers get clamped. */
         fun fromJson(j: JSONObject) = PatternSpec(
-            name = j.optString("name").take(32),
+            name = io.github.apxxplug.remote.Wire.line(j.optString("name"), 32), // from controllers: shown to everyone
             shape = enumOr(j.optString("shape"), Shape.CONSTANT),
             period = j.num("period", 2.0).coerceIn(0.05, 600.0),
             low = j.num("low", 0.0).coerceIn(0.0, 1.0),

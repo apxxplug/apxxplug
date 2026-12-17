@@ -50,7 +50,8 @@ A resumed set sends its first packet at once, so each frame gets one packet per 
 80 ms is tuned to the 100 ms interval: at 100 ms and above, late repeats of the old frame mix in; well below 80 ms the switch steps (about 25 ms) eat the airtime.
 
 After a level change, new frames keep going for 2 s, then no new frames are made until the level changes.
-The sets keep sending the last frame the whole time, so a toy that missed it, or comes back into range, still gets it. The toy keeps its last level.
+The sets keep sending the last frame, so a toy that missed it, or comes back into range, still gets it. The toy keeps its last level.
+Only a steady 0 stops: once it was on air for the whole 2 s, the sets stop until the level changes.
 
 ## Remote rooms: encrypted MQTT
 
@@ -139,7 +140,7 @@ A message whose required fields are missing is dropped.
 | Direction | Rule |
 |---|---|
 | Owner to everyone | every message on O carries `run` and `n` (1, 2, 3 … for each run, shared by all types). A controller keeps `run` and the last `n`, and drops a message with `n <= last`. |
-| New run | a controller keeps its current run (the run a state last confirmed it is in) until a state of **another** run lists its own `id` in `ctl`. Ids are fresh for every join, so a replay from an earlier run can never list it, and a replayed info or state of another run never moves it. Before that confirmation it keeps listening to every run (each with its own `n`) and sends hello to the run of the newest info it saw, as well as to its current run. When a confirmed run is superseded by another confirmed run, or the owner `close`s it, it goes into the controller's left set: messages of runs in that set are dropped for the rest of the join. |
+| New run | a controller keeps its current run (the run a state last confirmed it is in) until a state of **another** run lists its own `id` in `ctl`. Ids are fresh for every join, so a replay from an earlier run can never list it, and a replayed info or state of another run never moves it. Before that confirmation it keeps listening to every run (each with its own `n`) and sends hello to the run of the newest info it saw, as well as to its current run. When a confirmed run is superseded by another confirmed run, or the owner `close`s it, it goes into the controller's left set: messages of runs in that set are dropped for the rest of the join. Known limit: until the first confirmation, a replayed past run (info, state, chat or `close`) can show for a moment; the real owner's answer replaces it, and commands are never accepted by a past run. |
 | Controller to owner | every message carries `seq`, strictly increasing over the whole join (hello included). The owner keeps the last `seq` of every admitted `id` for the whole run and drops `seq <= last`. |
 | Across runs | `PK` depends on `run`, so commands from an earlier run do not decrypt. A `hello` names its `run` (see below). |
 

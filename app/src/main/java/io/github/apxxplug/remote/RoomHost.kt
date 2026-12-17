@@ -115,7 +115,7 @@ class RoomHost(private val ctx: Context, private val main: Handler, private val 
     fun stop() {
         if (wanted) toys.stopRemoteToys()
         if (connected) publishO(JSONObject().put("t", "close"))
-        if (listed) publishList(Wire.gone(unixNow()))
+        if (listed) publishList(Wire.gone(unixNow().also { lastEntryAt = it + 1 })) // a restart's entry must be newer: a tombstone wins a tie
         wanted = false
         main.removeCallbacks(tick); main.removeCallbacks(flushState); main.removeCallbacks(heartbeat)
         main.removeCallbacks(offline); main.removeCallbacks(answerAsk); offlinePending = false
