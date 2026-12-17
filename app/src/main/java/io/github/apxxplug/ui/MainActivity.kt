@@ -38,6 +38,7 @@ import io.github.apxxplug.ControlService
 import io.github.apxxplug.R
 import io.github.apxxplug.Prefs
 import io.github.apxxplug.remote.Link
+import io.github.apxxplug.remote.Signer
 import io.github.apxxplug.remote.Wire
 
 /** Tabs: own toys, share them, control someone else's, options. */
@@ -221,6 +222,7 @@ class MainActivity : ComponentActivity() {
     /** Joins at once with a key; a password room asks for the password first. */
     fun join(l: Link, password: String?) {
         val s = live ?: run { pendingLink = l to password; return }
+        if (l.room == Signer.load(s.settings.roomSigner)?.id) { askPassword = null; toast(getString(R.string.own_room)); showTab(TAB_SHARE); return }
         if (l.key == null && password.isNullOrEmpty()) { askPassword = l; return }
         askPassword = null
         s.fall.cancel(null) // a ball still falling for the last room must not send to this one

@@ -65,7 +65,7 @@ private fun Lobby(ui: Ui) {
     Help(when {
         !p.connected -> p.status
         all.isEmpty() -> stringResource(R.string.list_empty)
-        else -> pluralStringResource(R.plurals.list_n, all.size, all.size)
+        else -> pluralStringResource(R.plurals.list_n, rooms.size, rooms.size) // what the search shows
     })
     // An entry without own servers was found on ours (or the defaults): join it there.
     for (l in rooms) Card({ ui.act.join(l.link.copy(brokers = l.link.brokers.ifEmpty { s.settings.brokers }), null) }, Modifier.fillMaxWidth(),
@@ -102,7 +102,8 @@ private fun Room(ui: Ui) {
             }
         }
     }
-    problem?.let { Help(it) }
+    if (open == null) problem?.let { Help(it) } // an open toy shows it under its STOP
+    if (info != null && toys.isEmpty()) Help(stringResource(R.string.room_no_toys))
     if (open != null) {
         val back = if (toys.size > 1) ({ selected = null }) else null
         back?.let { BackHandler(onBack = it) }

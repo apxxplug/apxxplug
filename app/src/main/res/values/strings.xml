@@ -66,6 +66,9 @@
     <string name="description">Description</string>
     <string name="desc_not_listed">Too long for the public list with your servers: it shows no description. Shorten it.</string>
     <string name="shared_toys">Shared toys</string>
+    <string name="no_toys_shared">No toy is shared: tick one under Shared toys.</string>
+    <string name="room_no_toys">The owner shares no toys right now.</string>
+    <string name="own_room">This is your own room: it is on the Share tab.</string>
     <string name="power_limit">Power limit</string>
     <string name="access">Access</string>
     <string name="password">Password</string>

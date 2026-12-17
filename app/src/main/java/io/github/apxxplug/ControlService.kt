@@ -314,11 +314,15 @@ class ControlService : Service(), RoomHost.Toys {
 
     private val shared get() = toys.filter { it.shared }
 
+    /** A password room's key is being made (PBKDF2, a second or two): no second start meanwhile. */
+    var preparing = false; private set
+
     /**
      * Start sharing, or a new run. Keeps the saved room (same link) unless [fresh] or the password changes. Starting
      * from stopped turns the shared toys on (at level 0), so controllers find them ready.
      */
     fun startRemote(fresh: Boolean, password: String?) {
+        if (preparing) return
         if (!host.wanted && bluetoothOn) shared.filter { !it.on }.forEach { setOn(it, true) }
         val gen = ++roomGen
         val saved = Signer.load(settings.roomSigner)?.takeIf { !fresh }
@@ -326,6 +330,7 @@ class ControlService : Service(), RoomHost.Toys {
         val linkKey = settings.roomLinkKey.ifEmpty { null }
         // Empty password field: same room as before, with or without its password (the field is not kept). Dropping a password takes "New link".
         if (saved != null && key != null && password == null) return startRoom(Room(saved.id, key, linkKey), saved)
+        preparing = true; changed()
         Thread { // a password key takes PBKDF2 rounds: not on the main thread
             // Same password as last time: same room, the link people have keeps working.
             val same = if (saved != null && key != null && password != null && linkKey == null) Room.password(saved.id, password).takeIf { it.key.contentEquals(key) } else null
@@ -333,6 +338,7 @@ class ControlService : Service(), RoomHost.Toys {
             val room = same ?: if (password != null) Room.password(s.id, password) else Room.open(s.id, Crypto.b64(Crypto.random(32)))
             main.post {
                 if (gen != roomGen) return@post // stopped or restarted meanwhile
+                preparing = false
                 settings.roomSigner = s.save()
                 settings.roomKey = Crypto.b64(room.key)
                 settings.roomLinkKey = room.linkKey ?: ""
@@ -343,6 +349,7 @@ class ControlService : Service(), RoomHost.Toys {
 
     fun stopRemote() {
         roomGen++
+        preparing = false
         host.stop()
     }
 

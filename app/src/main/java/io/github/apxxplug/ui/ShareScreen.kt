@@ -65,8 +65,10 @@ fun ShareScreen(ui: Ui) = Page {
 
     PageTitle(stringResource(R.string.tab_share))
     BigButton(stringResource(if (r.wanted) R.string.share_stop else R.string.share_start), { if (r.wanted) s.stopRemote() else start(false) },
-        icon = R.drawable.ic_share)
+        icon = R.drawable.ic_share, enabled = !s.preparing)
+    if (s.toys.none { it.shared }) Help(stringResource(R.string.no_toys_shared), color = MaterialTheme.colorScheme.error)
     Help(when {
+        s.preparing -> stringResource(R.string.st_key)
         !r.wanted -> stringResource(R.string.share_help)
         r.connected && r.guests.isEmpty() -> stringResource(R.string.nobody_controlling)
         r.connected -> pluralStringResource(R.plurals.people_controlling, r.guests.size, r.guests.size)
@@ -81,7 +83,7 @@ fun ShareScreen(ui: Ui) = Page {
                     TonalButton(stringResource(R.string.copy), { ui.act.copy(link) }, Modifier.weight(1f), R.drawable.ic_copy)
                     TonalButton(stringResource(R.string.send), { ui.act.share(ui.str(R.string.share_text, link)) }, Modifier.weight(1f), R.drawable.ic_send)
                 }
-                TextButton(::newLink) { Ico(R.drawable.ic_refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.new_link)) }
+                TextButton(::newLink, enabled = !s.preparing) { Ico(R.drawable.ic_refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.new_link)) }
             }
         }
     }

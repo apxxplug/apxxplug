@@ -62,6 +62,9 @@
     <string name="description">Opis</string>
     <string name="desc_not_listed">Za długi na publiczną listę z Twoimi serwerami: pokazuje się bez opisu. Skróć go.</string>
     <string name="shared_toys">Udostępnione zabawki</string>
+    <string name="no_toys_shared">Żadna zabawka nie jest udostępniona: zaznacz ją w „Udostępnione zabawki”.</string>
+    <string name="room_no_toys">Właściciel nie udostępnia teraz żadnej zabawki.</string>
+    <string name="own_room">To Twój własny pokój: jest w zakładce Udostępnij.</string>
     <string name="power_limit">Limit mocy</string>
     <string name="access">Dostęp</string>
     <string name="password">Hasło</string>
